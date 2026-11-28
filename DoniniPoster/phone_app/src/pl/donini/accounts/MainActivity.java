@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
             JSONObject u = waitingUpdate;
             waitingUpdate = null;
             doInstall(u);
-        } else if (System.currentTimeMillis() - getSharedPreferences("upd", MODE_PRIVATE).getLong("checked", 0) > 3 * 3600_000L) {
+        } else if (System.currentTimeMillis() - getSharedPreferences("upd", MODE_PRIVATE).getLong("checked", 0) > 15 * 60_000L) {
             checkUpdate(false);
         }
     }
