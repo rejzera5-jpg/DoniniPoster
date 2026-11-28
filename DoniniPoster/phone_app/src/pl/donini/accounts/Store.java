@@ -273,6 +273,38 @@ public class Store {
 
     public String password(JSONObject a) { return dec(a.optString("pass")); }
 
+    // ---------- вход через почту (Wallapop и др.: код или ссылка в письме вместо пароля) ----------
+    static final String VIA_MAIL = "Через почту (код из письма)";
+
+    /** Сайт, где обычно входят без пароля — по коду из письма. */
+    public static boolean siteMailLogin(JSONObject s) {
+        String h = (s.optString("id") + " " + s.optString("match") + " " + s.optString("name") + " " + s.optString("url")).toLowerCase();
+        return s.optBoolean("email_login") || h.contains("wallapop");
+    }
+
+    /** Этот аккаунт входит через почту: так выбрано, или (если способ не выбран) так принято на этом сайте. */
+    public boolean mailLogin(JSONObject a) {
+        if (a == null) return false;
+        if (a.has("via")) return VIA_MAIL.equals(a.optString("via"));
+        return siteMailLogin(site(a.optString("site")));
+    }
+
+    public synchronized void setVia(String id, boolean mail) {
+        JSONObject a = account(id);
+        if (a == null) return;
+        try { a.put("via", mail ? VIA_MAIL : "Почта и пароль"); } catch (Exception ignored) { }
+        save();
+    }
+
+    /** Почта, где искать письмо с кодом: {адрес, пароль, нужно ли сверять адресата (если это общая главная почта)}. */
+    public String[] codeBox(JSONObject a) {
+        String p = dec(a.optString("mail_pass"));
+        if (!p.isEmpty() && a.optString("login").contains("@")) return new String[]{a.optString("login"), p, ""};
+        String ml = mail().optString("main_login"), mp = dec(mail().optString("main_pass"));
+        if (!ml.isEmpty() && !mp.isEmpty()) return new String[]{ml, mp, "1"};
+        return null;
+    }
+
     public String addSite(String name, String url) throws Exception {
         String id = "s" + System.currentTimeMillis();
         if (!url.startsWith("http")) url = "https://" + url;
@@ -288,8 +320,10 @@ public class Store {
         JSONArray sites = pc.optJSONArray("sites");
         for (int j = 0; sites != null && j < sites.length(); j++) {
             JSONObject s = sites.optJSONObject(j);
-            if (!s.has("match")) s.put("match", s.optString("name").toLowerCase().split("[. ]")[0]);
-            if (site(s.optString("id")).length() == 0) sites().put(s);
+            if (!s.has("match") || s.optString("match").isEmpty()) s.put("match", s.optString("name").toLowerCase().split("[. ]")[0]);
+            JSONObject have = site(s.optString("id"));
+            if (have.length() == 0) sites().put(s);
+            else if (!s.optString("match").isEmpty()) have.put("match", s.optString("match"));  // «es.wallapop.com» раньше давало «es»
         }
         int n = 0;
         for (int i = 0; in != null && i < in.length(); i++) {
@@ -303,6 +337,7 @@ public class Store {
                 id = put(null, a.optString("site"), a.optString("name"), a.optString("login"), a.optString("pass"), a.optString("phone"), a.optString("note"));
             }
             if (!a.optString("mail_pass").isEmpty()) setMailPass(id, a.optString("mail_pass"));
+            if (!a.optString("via").isEmpty()) { JSONObject x = account(id); if (x != null) x.put("via", a.optString("via")); }
             n++;
         }
         JSONObject mb = pc.optJSONObject("main_box");
@@ -366,6 +401,7 @@ public class Store {
             String id = put(old == null ? null : old.optString("id"), x.optString("site"), x.optString("name"), x.optString("login"),
                     x.optString("pass"), x.optString("phone"), x.optString("note"));
             if (!x.optString("mail_pass").isEmpty()) setMailPass(id, x.optString("mail_pass"));
+            if (x.has("via")) { JSONObject y = account(id); if (y != null) y.put("via", x.optString("via")); }
         }
         JSONObject m = o.optJSONObject("mail");
         if (m != null && !m.optString("main_login").isEmpty() && mail().optString("main_login").isEmpty())

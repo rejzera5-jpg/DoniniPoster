@@ -297,6 +297,28 @@ def register(app, engine):
             new = await asyncio.to_thread(ACC.check_all, engine.log)
         return {"ok": True, "new": len(new)}
 
+    @app.post("/api/accounts/login_code")
+    async def acc_login_code(data: dict):
+        """Вход через почту: проверить почту и отдать свежий код / ссылку входа для этого аккаунта."""
+        acct_id, since = data.get("id"), float(data.get("since") or 0) - 120
+        a = next((x for x in ACC.load()["accounts"] if x["id"] == acct_id), None)
+        if not a:
+            raise HTTPException(404, "Аккаунт не найден")
+        if a.get("app_pass"):
+            await asyncio.to_thread(ACC.check_mailbox, acct_id, engine.log)
+        else:  # почта аккаунта пересылается в главную — проверяем все ящики
+            await asyncio.to_thread(ACC.check_all, engine.log)
+        d = ACC.load()
+        ms = [m for m in d["messages"] if m.get("acct") == acct_id and m.get("ts", 0) >= since
+              and (m.get("code") or m.get("login_link"))]
+        ms.sort(key=lambda m: m.get("ts", 0), reverse=True)
+        mail_ok = bool(a.get("app_pass")) or ACC._norm(a.get("login", "")) in d.get("forwards", {}) or bool(d.get("main_box"))
+        if not ms:
+            return {"found": False, "mail_ok": mail_ok}
+        m = ms[0]
+        return {"found": True, "mail_ok": mail_ok, "code": m.get("code", ""), "link": m.get("login_link", ""),
+                "subject": m.get("subject", ""), "ts": m.get("ts"), "msg": m["id"]}
+
     @app.post("/api/accounts/open")
     async def acc_open(data: dict):
         from .main import find_user_browser
@@ -377,9 +399,9 @@ def register(app, engine):
     async def phone_app_sync():
         """Аккаунты для приложения на телефоне (вместе с паролями — пускает только с ключом, см. phone_guard)."""
         d = ACC.load()
-        sites = [{k: s.get(k, "") for k in ("id", "name", "url", "color", "ink", "letter")} | {"mail": bool(s.get("mail"))} for s in d["sites"]]
+        sites = [{k: s.get(k, "") for k in ("id", "name", "url", "color", "ink", "letter", "match")} | {"mail": bool(s.get("mail"))} for s in d["sites"]]
         accts = [{"id": a["id"], "site": a.get("site", ""), "name": a.get("name", ""), "login": a.get("login", ""),
-                  "phone": a.get("phone", ""), "note": a.get("note", ""), "pass": ACC.dec(a.get("pass", "")),
+                  "phone": a.get("phone", ""), "note": a.get("note", ""), "via": a.get("via", ""), "pass": ACC.dec(a.get("pass", "")),
                   "mail_pass": ACC.dec(a.get("app_pass", ""))}  # пароль почты — для уведомлений о сообщениях на телефоне
                  for a in d["accounts"] if not (next((s for s in d["sites"] if s["id"] == a.get("site")), {}) or {}).get("mail")]
         main_box = None

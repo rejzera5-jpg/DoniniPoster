@@ -3,7 +3,12 @@
 const ACC_ALL = "__all";
 let ACC = null, ACC_CUR = {site: store("acc_site") || ACC_ALL, acct: +store("acc_acct") || null, filter: "all", view: "sites"};
 const ACC_ST = {ok: ["ok", "Работает"], open: ["ok", "Профиль открыт"], off: ["off", "Не подключён"], bad: ["bad", "Нужно внимание"]};
-const ACC_VIA = ["Google", "Почта и пароль", "Логин и пароль", "Facebook", "Apple"];
+const ACC_VIA_MAIL = "Через почту (код из письма)";
+const ACC_VIA = ["Google", "Почта и пароль", ACC_VIA_MAIL, "Логин и пароль", "Facebook", "Apple"];
+// сайты, где вход без пароля: вписываешь почту → сайт присылает код или ссылку в письме
+const accSiteMailLogin = (s) => !!(s && (s.email_login || /wallapop/i.test((s.match || "") + " " + (s.name || "") + " " + (s.url || ""))));
+const accDefVia = (s) => accSiteMailLogin(s) ? ACC_VIA_MAIL : "Google";
+const accIsMailLogin = (a) => !!a && a.via === ACC_VIA_MAIL;
 const accMobile = () => !!window.ACC_MOBILE;
 
 PAGES.acc = { show(){ accLoad(); }, refresh(){ accLoad(true); } };
@@ -186,7 +191,7 @@ function accDrawDetail(){
       </div>
       <div class="acreds">
         ${cred("Логин / почта", a.login, a.login)}
-        ${cred("Пароль", a.has_pass ? "••••••••" : "", "", a.has_pass ? `<button class="sm ghost" data-secret>Копировать</button>` : "")}
+        ${accIsMailLogin(a) && !a.has_pass ? cred("Вход", "без пароля — код придёт на почту", "") : cred("Пароль", a.has_pass ? "••••••••" : "", "", a.has_pass ? `<button class="sm ghost" data-secret>Копировать</button>` : "")}
         ${cred("Телефон", a.phone, a.phone)}
         ${cred("Очереди", qn.join(", "), "", `<button class="sm ghost" data-edit>Выбрать</button>`)}
       </div>
@@ -256,6 +261,7 @@ async function accOpen(a, url){
 // первый вход: у каждого аккаунта свой профиль браузера — после входа сайт запоминает его, и дальше открывается уже со входом
 function accFirstLogin(a){
   const s = accSite(a.site);
+  if(accIsMailLogin(a)) return accMailLogin(a);
   if(a.login) accCopy(document.createElement("b"), a.login, true);
   const ov = modal(`<div class="mh"><h3>🔑 Войдите в «${esc(a.name)}» один раз</h3>${closeX}</div>
     <div class="small" style="line-height:1.7">Открылось отдельное окно браузера только для этого аккаунта. Войдите в нём на ${esc(s.name)}${a.via ? " (" + esc(a.via) + ")" : ""}.
@@ -272,6 +278,45 @@ function accFirstLogin(a){
     else { const r = await act(() => post("/api/accounts/secret", {id: a.id})); if(r) accCopy(b, r.value); }
   });
   $("#flDone", ov).onclick = async () => { await act(() => post("/api/accounts/save", {id: a.id, logged: true}), "Готово — дальше этот аккаунт будет открываться уже со входом"); ov.remove(); accLoad(); };
+}
+// вход через почту: вписываем почту на сайте, программа сама ждёт письмо и показывает код (или открывает ссылку входа в окне аккаунта)
+function accMailLogin(a){
+  const s = accSite(a.site), since = Date.now() / 1000;
+  if(a.login) accCopy(document.createElement("b"), a.login, true);
+  const ov = modal(`<div class="mh"><h3>✉ Вход в «${esc(a.name)}» через почту</h3>${closeX}</div>
+    <div class="small" style="line-height:1.7">Открылось окно браузера этого аккаунта. На ${esc(s.name)} выберите вход по почте и вставьте адрес (уже скопирован, Ctrl+V).
+      Пароль не нужен — ${esc(s.name)} пришлёт письмо с кодом или ссылкой. Программа сама найдёт это письмо.</div>
+    <div class="acreds" style="margin-top:0">
+      <div class="acred"><div><small>Почта (уже скопирована)</small><span>${esc(a.login || "—")}</span></div>${a.login ? `<button class="sm ghost" data-c="login">Копировать</button>` : ""}</div>
+      <div class="acred"><div><small>Код из письма</small><span id="mlCode" style="font-size:20px;letter-spacing:2px">ждём письмо…</span></div><button class="sm ghost" id="mlCopy" disabled>Копировать</button></div>
+    </div>
+    <div class="small muted" id="mlState">Проверяю почту каждые 15 секунд…</div>
+    <div class="row"><button class="ghost" data-x>Позже</button><button class="ghost" id="mlNow">Проверить сейчас</button><span class="spacer"></span><button class="primary" id="flDone">✓ Я вошёл</button></div>`);
+  let code = "", link = "", busy = false, stop = false, tries = 0;
+  const check = async () => {
+    if(stop || busy || !document.body.contains(ov)) { stop = true; return; }
+    busy = true; tries++;
+    try{
+      const r = await post("/api/accounts/login_code", {id: a.id, since});
+      if(!r.mail_ok) $("#mlState", ov).innerHTML = `Почта этого аккаунта не подключена — программа не видит письма. Откройте письмо от ${esc(s.name)} сами, или нажмите «Позже» и подключите почту (✉ Подключить почту).`;
+      else if(r.found){
+        if(r.code && r.code !== code){ code = r.code; $("#mlCode", ov).textContent = code; $("#mlCopy", ov).disabled = false; accCopy(document.createElement("b"), code.replace(/\D/g, ""), true);
+          $("#mlState", ov).textContent = `Пришёл код (${r.subject || s.name}) — уже скопирован, вставьте его на сайте (Ctrl+V).`; }
+        if(r.link && r.link !== link){ link = r.link;
+          await act(() => post("/api/accounts/open", {id: a.id, url: link}));
+          $("#mlState", ov).textContent = "Пришла ссылка для входа — открыл её в окне этого аккаунта. Если вошли — нажмите «Я вошёл»."; }
+        if(!r.code && !r.link) $("#mlState", ov).textContent = "Письмо есть, но кода в нём не нашёл — откройте его во «Все входящие».";
+      } else $("#mlState", ov).textContent = `Письма пока нет (проверок: ${tries}). Проверяю каждые 15 секунд…`;
+    }catch(e){ $("#mlState", ov).textContent = "Не удалось проверить почту: " + e.message; }
+    busy = false;
+    if(tries >= 40) { stop = true; $("#mlState", ov).textContent += " Перестал ждать — нажмите «Проверить сейчас»."; }
+  };
+  const timer = setInterval(() => { if(stop) clearInterval(timer); else check(); }, 15000);
+  setTimeout(check, 8000);
+  $("#mlNow", ov).onclick = () => { stop = false; tries = 0; check(); };
+  $("#mlCopy", ov).onclick = (e) => accCopy(e.target, code.replace(/\D/g, ""));
+  ov.addEventListener("click", e => { const b = e.target.closest("[data-c]"); if(b) accCopy(b, a.login); });
+  $("#flDone", ov).onclick = async () => { stop = true; await act(() => post("/api/accounts/save", {id: a.id, logged: true}), "Готово — дальше этот аккаунт будет открываться уже со входом"); ov.remove(); accLoad(); };
 }
 // «Ответить»: открыть переписку из письма (или страницу сообщений сайта) в профиле этого аккаунта
 function accReply(mid){
@@ -294,7 +339,7 @@ function accDialog(a){
     <label class="field">Название — чтобы отличать аккаунты<input id="fName" value="${esc(a ? a.name : "")}" placeholder="Например: Donini — главный"></label>
     <div class="grid2" style="gap:10px">
       <label class="field">Логин или почта<input id="fLogin" value="${esc(a ? a.login : "")}" placeholder="donini.pl@gmail.com"></label>
-      <label class="field">Как входите на сайт<select id="fVia">${ACC_VIA.map(v => `<option ${(a ? a.via : "Google") === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label class="field">Как входите на сайт<select id="fVia">${ACC_VIA.map(v => `<option ${(a ? a.via || accDefVia(s) : accDefVia(s)) === v ? "selected" : ""}>${v}</option>`).join("")}</select></label>
       <label class="field">Пароль ${a && a.has_pass ? "(пусто — не менять)" : ""}<input id="fPass" type="password" autocomplete="new-password" placeholder="хранится зашифрованным"></label>
       <label class="field">Телефон<input id="fPhone" value="${esc(a ? a.phone : "")}" placeholder="+48 …"></label>
     </div>
@@ -304,6 +349,8 @@ function accDialog(a){
     ${!a ? `<label class="check small"><input type="checkbox" id="fMail" checked> После сохранения подключить почту, чтобы видеть сообщения</label>` : ""}
     <div class="row"><span class="spacer"></span><button data-x>Отмена</button><button class="primary" id="fSave">${a ? "Сохранить" : "Добавить аккаунт"}</button></div>`);
   $("#fName", ov).focus();
+  const viaSync = () => { const m = $("#fVia", ov).value === ACC_VIA_MAIL; $("#fPass", ov).placeholder = m ? "не нужен — код придёт на почту" : "хранится зашифрованным"; };
+  $("#fVia", ov).onchange = viaSync; viaSync();
   $("#fSave", ov).onclick = async () => {
     const body = {id: a ? a.id : null, site: s.id, name: $("#fName", ov).value || $("#fLogin", ov).value, login: $("#fLogin", ov).value,
       via: $("#fVia", ov).value, phone: $("#fPhone", ov).value, proxy: $("#fProxy", ov).value, note: $("#fNote", ov).value, queues: accQueuesGet(ov)};
@@ -326,7 +373,7 @@ function accBulkDialog(){
     <textarea id="bText" rows="9" placeholder="donini1@gmail.com;Haslo123;+48 512 000 001;;Donini 1;abcdefghijklmnop&#10;donini2@gmail.com;Haslo456&#10;donini3@gmail.com:Haslo789"></textarea>
     <div class="bprev" id="bPrev"></div>
     <div class="grid2" style="gap:10px">
-      <label class="field">Как входите на сайт<select id="bVia">${ACC_VIA.map(v => `<option ${v === "Почта и пароль" ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label class="field">Как входите на сайт<select id="bVia">${ACC_VIA.map(v => `<option ${v === (accSiteMailLogin(accSite(cur)) ? ACC_VIA_MAIL : "Почта и пароль") ? "selected" : ""}>${v}</option>`).join("")}</select></label>
       <label class="field">Заметка для всех<input id="bNote" placeholder="например: Резерв"></label>
     </div>
     <div class="field">Очереди для всех${accQueuesPick([])}</div>
@@ -345,7 +392,8 @@ function accBulkDialog(){
       <div class="small" style="margin-top:6px">Будет добавлено: <b>${rows.filter(r => !dup(r)).length}</b>${rows.some(dup) ? ` · пропущу (уже есть): ${rows.filter(dup).length}` : ""}</div>` : "";
     $("#bSave", ov).textContent = rows.length ? `Добавить ${rows.filter(r => !dup(r)).length}` : "Добавить";
   };
-  $("#bText", ov).oninput = prev; $("#bSite", ov).onchange = prev; $("#bText", ov).focus();
+  $("#bText", ov).oninput = prev;
+  $("#bSite", ov).onchange = () => { $("#bVia", ov).value = accSiteMailLogin(accSite($("#bSite", ov).value)) ? ACC_VIA_MAIL : "Почта и пароль"; prev(); }; $("#bText", ov).focus();
   $("#bSave", ov).onclick = async () => {
     const site = $("#bSite", ov).value;
     const r = await act(() => post("/api/accounts/bulk", {site, text: $("#bText", ov).value, via: $("#bVia", ov).value, note: $("#bNote", ov).value, queues: accQueuesGet(ov)}));

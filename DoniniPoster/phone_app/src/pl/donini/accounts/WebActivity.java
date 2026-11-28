@@ -31,6 +31,13 @@ public class WebActivity extends Activity {
     ValueCallback<Uri[]> fileCb;
     String login, pass, home, url;
     int autoLeft = 3; // сколько раз подряд подставлять пароль (чтобы не зациклиться при неверном пароле)
+    // вход через почту: сайт присылает код/ссылку в письме, приложение само его находит
+    boolean mailLogin;
+    String boxLogin, boxPass, boxRcpt, match, siteName;
+    volatile long baseUid = -1;
+    volatile boolean waiting;
+    volatile String lastCode = "";
+    TextView banner;
 
     int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
@@ -46,6 +53,12 @@ public class WebActivity extends Activity {
         pass = i.getStringExtra("pass");
         home = i.getStringExtra("home");
         url = i.getStringExtra("url");
+        mailLogin = i.getBooleanExtra("mail_login", false);
+        boxLogin = i.getStringExtra("box_login");
+        boxPass = i.getStringExtra("box_pass");
+        boxRcpt = i.getStringExtra("box_rcpt");
+        match = i.getStringExtra("match");
+        siteName = i.getStringExtra("site_name");
         int color = MainActivity.parse(i.getStringExtra("color"), 0xff23e5db);
         int ink = MainActivity.parse(i.getStringExtra("ink"), Color.BLACK);
         getWindow().setStatusBarColor(color);
@@ -75,6 +88,20 @@ public class WebActivity extends Activity {
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
         root.addView(bar, new LinearLayout.LayoutParams(-1, dp(3)));
+
+        banner = new TextView(this);
+        banner.setBackgroundColor(0xff2b2731);
+        banner.setTextColor(0xffefe9e2);
+        banner.setTextSize(14);
+        banner.setPadding(dp(12), dp(8), dp(12), dp(8));
+        banner.setVisibility(View.GONE);
+        banner.setOnClickListener(v -> {
+            if (!lastCode.isEmpty()) {
+                ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("code", lastCode));
+                Toast.makeText(this, "Код скопирован", Toast.LENGTH_SHORT).show();
+            } else if (!waiting) startWaiting();
+        });
+        root.addView(banner, new LinearLayout.LayoutParams(-1, -2));
 
         web = new WebView(this);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -145,8 +172,116 @@ public class WebActivity extends Activity {
             }
         });
 
+        if (mailLogin) {
+            web.addJavascriptInterface(new Object() {
+                @android.webkit.JavascriptInterface
+                public void step(String s) { runOnUiThread(() -> startWaiting()); }
+            }, "DN");
+            // запоминаем, какие письма уже были, — код ищем только в новых
+            if (boxLogin != null && !boxLogin.isEmpty()) new Thread(() -> {
+                try { baseUid = Mail.uidNext(boxLogin, boxPass); } catch (Exception e) { baseUid = 0; }
+            }).start();
+        }
+
         if (b != null) web.restoreState(b);
         else web.loadUrl(url);
+    }
+
+    void say(String s) {
+        banner.setText(s);
+        banner.setVisibility(s == null || s.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    /** Почта вписана / на странице поле для кода → ждём письмо сайта и подставляем код (или открываем ссылку). */
+    void startWaiting() {
+        if (waiting || !mailLogin) return;
+        String sn = siteName == null || siteName.isEmpty() ? "сайта" : siteName;
+        if (boxLogin == null || boxLogin.isEmpty()) {
+            say("✉ " + sn + " пришлёт код на " + login + " — откройте письмо и впишите код. Чтобы код вписывался сам, добавьте аккаунту пароль почты.");
+            return;
+        }
+        waiting = true;
+        lastCode = "";
+        say("✉ Ждём письмо от " + sn + " на " + (boxRcpt != null && !boxRcpt.isEmpty() ? login : boxLogin) + "…");
+        new Thread(() -> {
+            long until = System.currentTimeMillis() + 5 * 60_000L;
+            int n = 0;
+            while (waiting && System.currentTimeMillis() < until && !isFinishing()) {
+                try { Thread.sleep(n == 0 ? 4000 : 6000); } catch (InterruptedException e) { break; }
+                n++;
+                try {
+                    long from = baseUid < 0 ? Mail.uidNext(boxLogin, boxPass) - 3 : baseUid;
+                    Mail.LoginMail r = Mail.findLogin(boxLogin, boxPass, boxRcpt, match == null ? "" : match, from);
+                    if (r == null) continue;
+                    baseUid = r.uid + 1;  // следующий код (если попросите ещё раз) — из следующих писем
+                    waiting = false;
+                    runOnUiThread(() -> {
+                        if (!r.code.isEmpty()) {
+                            lastCode = r.code;
+                            fillCode(r.code);
+                            say("✓ Код " + r.code + " из письма вписан. Не подошёл? Нажмите сюда — скопировать.");
+                        } else {
+                            say("✓ Открываю ссылку для входа из письма…");
+                            web.loadUrl(r.link);
+                        }
+                    });
+                    return;
+                } catch (Exception e) {
+                    final String err = Mail.explain(boxLogin, e);
+                    runOnUiThread(() -> say("⚠ Почта: " + err));
+                }
+            }
+            if (waiting) {
+                waiting = false;
+                runOnUiThread(() -> say("Письмо с кодом не пришло за 5 минут. Нажмите сюда, чтобы ждать ещё."));
+            }
+        }).start();
+    }
+
+    static final String JS_COMMON = "function vis(e){var r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!='hidden';}"
+            + "function setv(e,v){if(!v||e.value===v)return false;var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(e,v);"
+            + "['input','change','keyup','blur'].forEach(function(t){e.dispatchEvent(new Event(t,{bubbles:true}));});return true;}"
+            + "function attrs(e){return (e.name||'')+' '+(e.id||'')+' '+(e.autocomplete||'')+' '+(e.placeholder||'')+' '+(e.getAttribute('aria-label')||'')+' '+(e.getAttribute('data-testid')||'');}"
+            + "function isCode(e){if(e.type=='email'||e.type=='password'||e.type=='hidden')return false;var a=attrs(e);"
+            + "return e.autocomplete=='one-time-code'||/(code|otp|pin|verif|c[oó]digo|token)/i.test(a)||(e.maxLength==1&&/^(text|tel|number)$/.test(e.type));}"
+            + "function ins(){var r=[];(function walk(d){[].slice.call(d.querySelectorAll('input')).forEach(function(e){r.push(e);});"
+            + "[].slice.call(d.querySelectorAll('*')).forEach(function(x){if(x.shadowRoot)walk(x.shadowRoot);});})(document);return r.filter(vis);}"
+            + "function btns(){var r=[];(function walk(d){[].slice.call(d.querySelectorAll('button,[role=button],input[type=submit],a')).forEach(function(e){r.push(e);});"
+            + "[].slice.call(d.querySelectorAll('*')).forEach(function(x){if(x.shadowRoot)walk(x.shadowRoot);});})(document);return r.filter(vis);}"
+            + "function press(rx){var b=btns().filter(function(x){return rx.test((x.textContent||x.value||'').trim());})[0];if(b&&!b.disabled){b.click();return true;}return false;}";
+
+    /** Вход через почту: вписать почту и нажать «Продолжить»; увидели поле для кода — сказать приложению. */
+    void mailAutofill() {
+        String js = "(function(L){if(window.__dnm)return;window.__dnm=1;" + JS_COMMON
+                + "var n=0,filled=0,told=0,clicked=0;"
+                + "var LOGIN=/login|signin|sign-in|auth|acceso|iniciar|inicia|entrar|registr|account|cuenta/i;"
+                + "var NEXT=/^(continuar|continue|siguiente|next|enviar|send|acceder|entrar|iniciar sesi[oó]n|inicia sesi[oó]n|log ?in|sign ?in|dalej|weiter|войти|далее|recibir c[oó]digo|enviar c[oó]digo)/i;"
+                + "function go(){if(++n>900){clearInterval(t);return;}var a=ins();"
+                + "var codes=a.filter(isCode);if(codes.length){if(!told){told=1;try{DN.step('code');}catch(e){}}return;}"
+                + "var em=a.filter(function(e){return e.type=='email'||(/^(text|tel)$/.test(e.type)&&/(mail|correo|login|user|ident)/i.test(attrs(e)));})[0];"
+                // только окно входа (не подписка на рассылку внизу страницы)
+                + "if(em&&!(LOGIN.test(location.href)||em.closest('[role=dialog],dialog,[class*=login],[class*=Login],[class*=auth],[class*=Auth],[class*=signin],[class*=SignIn],[class*=modal],[class*=Modal]')))em=null;"
+                + "if(em){if(!em.value&&filled<2){setv(em,L);filled++;setTimeout(function(){var f=em.form;var b=f&&f.querySelector('button[type=submit],input[type=submit]');"
+                + "if(b&&!b.disabled)b.click();else press(NEXT);try{DN.step('email');}catch(e){}},900);}"
+                + "else if(em.value&&em.value.toLowerCase()==L.toLowerCase()&&!told){told=1;try{DN.step('email');}catch(e){}}return;}"
+                + "if(clicked<1&&(LOGIN.test(location.href)||document.querySelector('[role=dialog],dialog[open]'))){"
+                + "if(press(/(e-?mail|correo)/i))clicked++;}}"
+                + "var t=setInterval(go,700);go();})(" + JSONObject.quote(login == null ? "" : login) + ")";
+        web.evaluateJavascript(js, null);
+    }
+
+    /** Вписать код из письма (одно поле или по цифре в каждое) и нажать «Подтвердить». */
+    void fillCode(String code) {
+        String js = "(function(C){" + JS_COMMON
+                + "var c=ins().filter(isCode);if(!c.length){var f=document.activeElement;if(f&&f.tagName=='INPUT')c=[f];}if(!c.length)return 'nofield';"
+                + "if(c.length>=C.length&&c.every(function(e){return e.maxLength==1;})){for(var i=0;i<C.length;i++){c[i].focus();setv(c[i],C[i]);}}"
+                + "else{c[0].focus();setv(c[0],C);}"
+                + "setTimeout(function(){var f=c[0].form;var b=f&&f.querySelector('button[type=submit],input[type=submit]');"
+                + "if(b&&!b.disabled)b.click();else press(/^(verificar|verify|confirmar|confirm|continuar|continue|enviar|send|acceder|entrar|aceptar|siguiente|next|iniciar|войти|подтвердить)/i);},700);return 'ok';})("
+                + JSONObject.quote(code) + ")";
+        web.evaluateJavascript(js, r -> {
+            if (r != null && r.contains("nofield")) say("Код из письма: " + code + " (поле для кода не нашёл — нажмите сюда, чтобы скопировать, и вставьте сами)");
+        });
     }
 
     static String origin(String u) {
@@ -171,6 +306,7 @@ public class WebActivity extends Activity {
 
     /** На странице входа сам вписывает почту и пароль и нажимает «Войти». */
     void autofill() {
+        if (mailLogin) { mailAutofill(); return; }
         if (autoLeft <= 0 || pass == null || pass.isEmpty()) return;
         String js = "(function(L,P){if(window.__dn)return;window.__dn=1;var n=0,sent=0;"
                 + "var LOGIN=/login|signin|sign-in|logowan|zaloguj|auth|anmeld|connexion|account\\/|konto|prihlas|bejelentkez|prijav/i;"
@@ -193,10 +329,27 @@ public class WebActivity extends Activity {
         if (u.contains("login") || u.contains("logowan") || u.contains("signin")) autoLeft--;
     }
 
+    /** Выбранные фото. Галерея Android часто отдаёт их списком (ClipData), даже одно фото, —
+     *  стандартный parseResult читает только getData() и тогда возвращает пусто: сайт видит «ошибку». */
+    static Uri[] pickedFiles(int res, Intent data) {
+        if (res != RESULT_OK || data == null) return null;
+        java.util.ArrayList<Uri> out = new java.util.ArrayList<>();
+        android.content.ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int k = 0; k < clip.getItemCount(); k++) {
+                Uri u = clip.getItemAt(k).getUri();
+                if (u != null && !out.contains(u)) out.add(u);
+            }
+        }
+        if (data.getData() != null && !out.contains(data.getData())) out.add(data.getData());
+        if (out.isEmpty()) return WebChromeClient.FileChooserParams.parseResult(res, data);
+        return out.toArray(new Uri[0]);
+    }
+
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         if (req == 7 && fileCb != null) {
-            fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+            fileCb.onReceiveValue(pickedFiles(res, data));
             fileCb = null;
             return;
         }

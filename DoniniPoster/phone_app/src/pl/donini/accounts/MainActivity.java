@@ -505,6 +505,7 @@ public class MainActivity extends Activity {
         long seen = store.seen(id);
         String line = un > 0 ? "✉ новых сообщений: " + un
                 : seen > 0 ? "✓ вход сохранён · " + DateUtils.getRelativeTimeSpanString(seen)
+                : store.mailLogin(a) ? (store.codeBox(a) != null ? "вход через почту — код из письма подставится сам" : "вход через почту — код придёт в письме")
                 : store.password(a).isEmpty() ? "без пароля — войдите один раз вручную" : "первый вход — пароль подставится сам";
         col.addView(text(line + (a.optString("mail_pass").isEmpty() ? "" : "  🔔"), 12, un > 0 ? 0xffff8a8a : seen > 0 ? OK : MUTED, un > 0));
         r.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
@@ -630,7 +631,20 @@ public class MainActivity extends Activity {
                 i.putExtra("id", id);
                 i.putExtra("name", a.optString("name"));
                 i.putExtra("login", a.optString("login"));
-                i.putExtra("pass", store.password(a));
+                boolean ml = store.mailLogin(a);
+                i.putExtra("pass", ml ? "" : store.password(a));
+                if (ml) {
+                    i.putExtra("mail_login", true);
+                    String[] box = store.codeBox(a);
+                    if (box != null) {
+                        i.putExtra("box_login", box[0]);
+                        i.putExtra("box_pass", box[1]);
+                        i.putExtra("box_rcpt", box[2].isEmpty() ? "" : a.optString("login"));
+                    }
+                    String mt = s.optString("match");
+                    i.putExtra("match", mt.length() >= 3 ? mt : "wallapop");
+                    i.putExtra("site_name", s.optString("name"));
+                }
                 i.putExtra("url", s.optString("url", "https://www.olx.pl/myaccount/"));
                 i.putExtra("home", s.optString("url", "https://www.olx.pl/"));
                 i.putExtra("color", s.optString("color", "#23e5db"));
@@ -787,7 +801,16 @@ public class MainActivity extends Activity {
         List<JSONObject> sites = store.boardSites();
         Spinner sp = siteSpinner(f, sites, a != null ? a.optString("site") : curSite != null ? curSite : "olx");
         EditText login = field(f, "Почта или телефон для входа", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, a == null ? "" : a.optString("login"));
+        android.widget.CheckBox viaMail = new android.widget.CheckBox(this);
+        viaMail.setText("Вход через почту — сайт присылает код в письме (пароль не нужен)");
+        viaMail.setTextColor(INK);
+        viaMail.setChecked(a != null ? store.mailLogin(a) : Store.siteMailLogin(sites.get(sp.getSelectedItemPosition())));
+        f.addView(viaMail);
         EditText pass = field(f, a == null ? "Пароль" : "Новый пароль (пусто — оставить прежний)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD, "");
+        if (a == null) sp.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long l) { viaMail.setChecked(Store.siteMailLogin(sites.get(pos))); }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> p) { }
+        });
         EditText name = field(f, "Название (для себя)", InputType.TYPE_CLASS_TEXT, a == null ? "" : a.optString("name"));
         EditText phone = field(f, "Телефон аккаунта (необязательно)", InputType.TYPE_CLASS_PHONE, a == null ? "" : a.optString("phone"));
         EditText note = field(f, "Заметка (необязательно)", InputType.TYPE_CLASS_TEXT, a == null ? "" : a.optString("note"));
@@ -808,6 +831,7 @@ public class MainActivity extends Activity {
                     try {
                         String nid = store.put(id, site, name.getText().toString().trim(), l, pass.getText().toString(),
                                 phone.getText().toString().trim(), note.getText().toString().trim());
+                        store.setVia(nid, viaMail.isChecked());
                         String mp = mailPass.getText().toString().trim();
                         if (!mp.isEmpty()) {
                             if (!l.contains("@")) toast("Для уведомлений логин аккаунта должен быть почтой");

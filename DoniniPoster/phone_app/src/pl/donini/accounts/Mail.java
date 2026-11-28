@@ -347,6 +347,134 @@ public class Mail {
         } catch (Exception ignored) { }
     }
 
+    // ---------- вход через почту: найти свежее письмо сайта с кодом или ссылкой ----------
+    /** С какого номера письма начнутся новые (то, что придёт после нажатия «Войти»). */
+    static long uidNext(String login, String pass) throws Exception {
+        Imap im = new Imap(host(login));
+        try {
+            im.cmd("LOGIN " + q(login) + " " + q(pass.replace(" ", "")));
+            for (String l : im.cmd("STATUS INBOX (UIDNEXT)")) {
+                Matcher m = Pattern.compile("UIDNEXT (\\d+)").matcher(l);
+                if (m.find()) return Long.parseLong(m.group(1));
+            }
+            return 1;
+        } finally {
+            im.close();
+        }
+    }
+
+    /** Результат: код, ссылка входа, тема, номер письма. */
+    static class LoginMail { String code = "", link = "", subject = ""; long uid; }
+
+    static final Pattern LOGIN_HINT = Pattern.compile("(login|log-in|signin|sign-in|auth|magic|verif|token|session|acceso|acced|iniciar|inicio|confirm|validat|otp|passwordless|logowan|anmeld)", Pattern.CASE_INSENSITIVE);
+    static final Pattern LINK_BAD = Pattern.compile("(unsubscribe|wypisz|baja|darse|privacy|privacidad|help|ayuda|pomoc|\\.png|\\.jpg|\\.gif|/app/item|/item/|cookies|legal|terms|condiciones)", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * Ищет среди писем с номером ≥ fromUid письмо от сайта (match в отправителе/теме).
+     * rcpt — если почта общая (главная, куда пересылаются все), письмо должно быть адресовано этому аккаунту.
+     */
+    static LoginMail findLogin(String login, String pass, String rcpt, String match, long fromUid) throws Exception {
+        Imap im = new Imap(host(login));
+        try {
+            im.cmd("LOGIN " + q(login) + " " + q(pass.replace(" ", "")));
+            im.cmd("EXAMINE INBOX");
+            List<Long> uids = new ArrayList<>();
+            for (String l : im.cmd("UID SEARCH UID " + Math.max(1, fromUid) + ":*")) {
+                if (!l.startsWith("* SEARCH")) continue;
+                for (String t : l.substring(8).trim().split("\\s+")) if (!t.isEmpty()) { long u = Long.parseLong(t); if (u >= fromUid) uids.add(u); }
+            }
+            String want = rcpt == null || rcpt.isEmpty() ? null : Store.norm(rcpt);
+            for (int k = uids.size() - 1, seen = 0; k >= 0 && seen < 10; k--, seen++) {
+                long u = uids.get(k);
+                List<String> res = im.cmd("UID FETCH " + u + " (BODY.PEEK[]<0.300000>)");
+                StringBuilder sb = new StringBuilder();
+                boolean in = false;
+                for (String l : res) {
+                    if (!in) { if (l.contains("BODY[")) in = true; continue; }
+                    sb.append(l).append("\n");
+                }
+                String raw = sb.toString();
+                int sep = raw.indexOf("\n\n");
+                if (sep < 0) continue;
+                Map<String, List<String>> h = headers(raw.substring(0, sep));
+                String from = decode(first(h, "from")), subject = decode(first(h, "subject"));
+                if (!(from + " " + subject).toLowerCase().contains(match.toLowerCase())) continue;
+                if (want != null) {
+                    boolean mine = false;
+                    for (String key : new String[]{"x-forwarded-for", "delivered-to", "x-original-to", "to", "cc"}) {
+                        List<String> v = h.get(key);
+                        if (v != null) for (String x : v) { Matcher m = ADDR.matcher(decode(x)); while (m.find()) if (Store.norm(m.group()).equals(want)) mine = true; }
+                    }
+                    if (!mine) continue;
+                }
+                StringBuilder html = new StringBuilder();
+                mime(raw, html);
+                String all = html.toString();
+                LoginMail r = new LoginMail();
+                r.uid = u;
+                r.subject = subject;
+                String text = all.replaceAll("(?is)<(script|style|head).*?</\\1>", " ").replaceAll("<[^>]+>", " ")
+                        .replaceAll("&#?\\w+;", " ").replaceAll("\\s+", " ");
+                if (CODE_WORDS.matcher(subject + " " + text).find()) {
+                    Matcher m = CODE.matcher(subject + " " + text.substring(0, Math.min(text.length(), 4000)));
+                    while (m.find()) {
+                        String d = m.group(1).replaceAll("\\D", "");
+                        if (d.length() >= 4 && !d.matches("(19|20)\\d\\d")) { r.code = d; break; }
+                    }
+                }
+                Matcher lm = Pattern.compile("href=[\"'](https?://[^\"']+)", Pattern.CASE_INSENSITIVE).matcher(all);
+                while (lm.find()) {
+                    String l = lm.group(1).replace("&amp;", "&");
+                    if (l.toLowerCase().contains(match.toLowerCase()) && LOGIN_HINT.matcher(l).find() && !LINK_BAD.matcher(l).find()) { r.link = l; break; }
+                }
+                if (!r.code.isEmpty() || !r.link.isEmpty()) return r;
+            }
+            return null;
+        } finally {
+            im.close();
+        }
+    }
+
+    /** Разобрать письмо (multipart, base64, quoted-printable) и сложить текст всех частей. */
+    static void mime(String raw, StringBuilder out) {
+        int sep = raw.indexOf("\n\n");
+        String head = sep < 0 ? raw : raw.substring(0, sep), body = sep < 0 ? "" : raw.substring(sep + 2);
+        Map<String, List<String>> h = headers(head);
+        String ct = first(h, "content-type"), cte = first(h, "content-transfer-encoding").toLowerCase().trim();
+        Matcher bm = Pattern.compile("boundary=\"?([^\";]+)\"?", Pattern.CASE_INSENSITIVE).matcher(ct);
+        if (ct.toLowerCase().startsWith("multipart") && bm.find()) {
+            String[] parts = body.split("(?m)^--" + Pattern.quote(bm.group(1).trim()) + "(--)?\\s*$");
+            for (int i = 1; i < parts.length; i++) {
+                String p = parts[i].startsWith("\n") ? parts[i].substring(1) : parts[i];
+                if (!p.trim().isEmpty()) mime(p, out);
+            }
+            return;
+        }
+        if (!ct.isEmpty() && !ct.toLowerCase().startsWith("text")) return;  // картинки и вложения пропускаем
+        Matcher cm = Pattern.compile("charset=\"?([\\w\\-]+)", Pattern.CASE_INSENSITIVE).matcher(ct);
+        Charset cs = StandardCharsets.UTF_8;
+        try { if (cm.find()) cs = Charset.forName(cm.group(1)); } catch (Exception ignored) { }
+        try {
+            byte[] bytes;
+            if (cte.equals("base64")) bytes = Base64.decode(body.replaceAll("\\s", ""), Base64.DEFAULT);
+            else if (cte.equals("quoted-printable")) {
+                String s = body.replaceAll("=\\r?\\n", "");
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                for (int i = 0; i < s.length(); i++) {
+                    char ch = s.charAt(i);
+                    if (ch == '=' && i + 2 < s.length()) {
+                        try { bo.write(Integer.parseInt(s.substring(i + 1, i + 3), 16)); i += 2; continue; } catch (Exception ignored) { }
+                    }
+                    if (ch < 256) bo.write((byte) ch); else bo.write(String.valueOf(ch).getBytes(StandardCharsets.UTF_8), 0, String.valueOf(ch).getBytes(StandardCharsets.UTF_8).length);
+                }
+                bytes = bo.toByteArray();
+            } else bytes = body.getBytes(StandardCharsets.UTF_8);
+            out.append(new String(bytes, cs)).append("\n");
+        } catch (Exception e) {
+            out.append(body).append("\n");
+        }
+    }
+
     // ---------- простой IMAP по SSL ----------
     static class Imap {
         SSLSocket sock;

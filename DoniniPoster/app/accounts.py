@@ -144,7 +144,7 @@ def account_for(queue_id, poster_site_id):
 
 
 # ---------- коды подтверждения ----------
-_CODE_WORDS = re.compile(r"(kod|code|код|weryfik|verif|potwierdz|подтвержд|confirm|jednorazow|one-time|otp|pin)", re.I)
+_CODE_WORDS = re.compile(r"(kod|code|код|weryfik|verif|potwierdz|подтвержд|confirm|jednorazow|one-time|otp|pin|c[oó]digo|verifizierung|bestätig)", re.I)
 _CODE = re.compile(r"(?<![\d\-/.:,])(\d{3}[ \-]?\d{3}|\d{4,9})(?![\d\-/.:,])")
 
 
@@ -201,6 +201,29 @@ def find_link(html, text, match):
     links = [l.replace("&amp;", "&") for l in links if match in l.lower() and not re.search(r"(unsubscribe|wypisz|settings|ustawienia|privacy|help|pomoc)", l, re.I)]
     for l in links:
         if _CHAT_HINT.search(l):
+            return l
+    return ""
+
+
+# ---------- вход через почту (Wallapop и др.: сайт присылает код или ссылку на почту вместо пароля) ----------
+VIA_MAIL = "Через почту (код из письма)"
+_LOGIN_HINT = re.compile(r"(login|log-in|signin|sign-in|auth|magic|verif|token|session|acceso|acced|iniciar|inicio|confirm|validat|otp|passwordless|logowan|anmeld)", re.I)
+_LINK_BAD = re.compile(r"(unsubscribe|wypisz|baja|darse|privacy|privacidad|help|ayuda|pomoc|\.png|\.jpg|\.gif|/app/item|/item/|cookies|legal|terms|condiciones)", re.I)
+
+
+def mail_login(a, s=None):
+    """Аккаунт входит без пароля — по коду/ссылке из письма."""
+    return (a.get("via") or "") == VIA_MAIL
+
+
+def find_login_link(html, text, match):
+    """Ссылка «войти» из письма сайта (вход без пароля)."""
+    if not match:
+        return ""
+    links = re.findall(r'href=["\'](https?://[^"\']+)', html or "", re.I) or re.findall(r"https?://\S+", text or "")
+    for l in links:
+        l = l.replace("&amp;", "&")
+        if match in l.lower() and _LOGIN_HINT.search(l) and not _LINK_BAD.search(l):
             return l
     return ""
 
@@ -336,6 +359,7 @@ def check_mailbox(acct_id, log=print, limit=40):
                         "from": name or addr, "addr": addr, "subject": subject, "text": text[:600],
                         "link": find_link(html, text, match) or _fwd_link(subject, html, text),
                         "fwd": bool(FWD_SUBJ.search(subject or "")),
+                        "login_link": find_login_link(html, text, match),
                         "code": find_code(subject, text[:2000]), "ts": ts, "new": True})
         M.logout()
         a["status"], a["last_error"] = "ok", ""
