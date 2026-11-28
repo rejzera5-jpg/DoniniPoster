@@ -149,11 +149,14 @@ def create_app(engine):
     async def manager_data():
         import json as _json
         f = C.DATA / "manager_overrides.json"
+        raw = f.read_text("utf-8") if f.exists() else ""
         try:
-            ov = _json.loads(f.read_text("utf-8")) if f.exists() else {}
+            ov = _json.loads(raw) if raw else {}
         except Exception:
             ov = {}
-        return {"customTypes": engine.cfg.get("custom_templates", []), "overrides": ov}
+        import hashlib as _h
+        return {"customTypes": engine.cfg.get("custom_templates", []), "overrides": ov,
+                "rev": _h.md5(raw.encode("utf-8")).hexdigest()[:12]}
 
     # ---------- источники фото: альбомы 微商相册 и свой сайт ----------
     SHOPS = C.DATA / "szwego_shops.json"
@@ -272,7 +275,7 @@ def create_app(engine):
         return ids, codes
 
     @app.get("/api/woo/catalog_ids")
-    async def woo_catalog_ids(category: str = "", brand: str = "", search: str = ""):
+    async def woo_catalog_ids(category: str = "", brand: str = "", search: str = "", no_men: int = 0):
         """Все товары сайта по фильтру (категория + бренд + поиск) — для кнопки «Скачать все»."""
         from . import sources
         try:
@@ -281,7 +284,7 @@ def create_app(engine):
             raise HTTPException(400, f"Сайт не подключён: {e}")
 
         def get():
-            params = {"status": "publish", "orderby": "date", "order": "desc", "per_page": 100, "_fields": "id,images,sku"}
+            params = {"status": "publish", "orderby": "date", "order": "desc", "per_page": 100, "_fields": "id,images,sku,name"}
             if category:
                 params["category"] = category
             if search:
@@ -304,6 +307,9 @@ def create_app(engine):
             raise HTTPException(400, f"Сайт doninisklep.com сейчас не отвечает — подождите минуту ({str(e)[:80]})")
         inq, codes = _in_queue_woo()
         prods = [p for p in prods if p.get("images")]
+        if no_men:  # «без Męska…»: унисекс-товары «Męska damska …» не берём
+            import re as _re
+            prods = [p for p in prods if not _re.search(r"m[eę]sk|męż|\bmen\b|\bmens\b", p.get("name") or "", _re.I)]
         ids = [p["id"] for p in prods]
         new = [p["id"] for p in prods if str(p["id"]) not in inq and str(p.get("sku") or "-") not in codes]
         return {"total": len(ids), "ids": ids, "new": new}
@@ -329,22 +335,48 @@ def create_app(engine):
                 if a:
                     params["attribute"] = a.get("slug") or f"pa_{a['id']}"
                     params["attribute_term"] = brand
-            return woo.wc("products", params=params) or []
+            res = woo.wc("products", params=params) or []
+            total = None
+            if page <= 1:  # сколько всего товаров по фильтру — из заголовка X-WP-Total (одним лёгким запросом)
+                try:
+                    import urllib.request as _ur, urllib.parse as _up
+                    q = {k: v for k, v in params.items() if k not in ("page", "_fields")}
+                    q.update(per_page=1, _fields="id", consumer_key=woo.w["ck"], consumer_secret=woo.w["cs"])
+                    req = _ur.Request(f"{woo.base}/wp-json/wc/v3/products?{_up.urlencode(q)}", headers=woo._wc_headers())
+                    with _ur.urlopen(req, timeout=30) as r:
+                        total = int(r.headers.get("X-WP-Total") or 0) or None
+                except Exception:
+                    total = None
+            return res, total
         try:
-            prods = await asyncio.to_thread(get)
+            prods, total = await asyncio.to_thread(get)
         except Exception as e:
             raise HTTPException(400, f"Сайт doninisklep.com сейчас не отвечает — подождите минуту и обновите ({str(e)[:80]})")
         inq, in_queue = _in_queue_woo()  # что СЕЙЧАС лежит в очереди (по папке скачивания и по коду = артикулу)
+        # что добавляли в очередь КОГДА-ЛИБО (уже выставленные / убранные тоже) — и когда
+        seen = sources._seen()
+        by_folder, by_code = {}, {}
+        for q in engine.state["products"].values():
+            d = str(q.get("added") or "")[:10]
+            by_folder[Path(q.get("folder") or "").name] = d
+            by_code[str(q.get("code"))] = d
         out = []
         for p in prods:
+            wid, sku = str(p["id"]), str(p.get("sku") or "-")
+            was = None
+            if wid in seen:
+                was = by_folder.get(seen[wid]) or "давно"
+            elif sku in by_code:
+                was = by_code[sku] or "давно"
             b, size = sources.product_info(p, w)
             imgs = p.get("images") or []
             out.append({"id": p["id"], "name": p.get("name"), "brand": b, "size": size, "sku": p.get("sku") or "",
                         "price": p.get("regular_price") or p.get("price") or "", "photos": len(imgs),
                         "img": imgs[0].get("src") if imgs else "", "url": p.get("permalink"),
                         "pulled": str(p["id"]) in inq or str(p.get("sku") or "-") in in_queue,
-                        "in_queue": str(p["id"]) in inq or str(p.get("sku") or "-") in in_queue})
-        return {"products": out, "more": len(prods) >= 40}
+                        "in_queue": str(p["id"]) in inq or str(p.get("sku") or "-") in in_queue,
+                        "was_added": was})
+        return {"products": out, "more": len(prods) >= 40, "total": total}
 
     # категория товара на сайте → вид товара в программе (с нужным шаблоном текста); нет такого — создаём
     AUTO_KINDS = [
@@ -533,6 +565,10 @@ def create_app(engine):
         site = C.get_site("doninisklep")
         if not line or not site:
             return
+        # загрузка на свой сайт работает, пока запущена хоть одна очередь, у которой выбран этот сайт
+        # («Мой сайт», «Бижутерия»…); какие именно товары грузить — смотрит сам загрузчик (только из запущенных очередей)
+        # кнопки «Мой сайт» — главный выключатель загрузки на сайт: Стоп/Пауза там останавливает загрузку
+        # из всех очередей («Бижутерия» и др.); Старт очереди с галочкой «мой сайт» сам включает «Мой сайт»
         want = C.line_run(line) == "run"
         if bool(site.get("enabled")) != want:
             w = engine.cfg.get("woo") or {}
@@ -563,6 +599,9 @@ def create_app(engine):
             return
         a = r["result"].get("auto")
         sup["auto"] = a
+        if getattr(engine, "edit_run", 0) and not (a and a.get("on")) and now - engine.edit_run > 60:
+            engine.edit_run = 0
+            engine.log("✏️ «Только исправить» закончено — очереди снова выставляют как обычно")
         mine = bool(a and a.get("owner") == "program")
         if not running:
             if mine:
@@ -607,14 +646,27 @@ def create_app(engine):
     @app.on_event("startup")
     async def _start_supervisor():
         asyncio.create_task(supervisor_loop())
+        engine._sz_sizes_fixed = True  # размер «25cm» у товаров из WeChat — сразу при запуске программы
+        asyncio.create_task(asyncio.to_thread(_szwego_fix_sizes))
+        if engine.cfg.get("szwego_drop_cn_photos", True):  # распознавание надписей ставим заранее, в фоне
+            from . import cn_text
+            asyncio.create_task(asyncio.to_thread(cn_text.engine, engine.log))
 
     def queue_view(l):
-        prods = [p for p in engine.state["products"].values() if p.get("line") == l["id"]]
+        site_q = l["id"] == "site"
+        # «Мой сайт» считает все товары, которые идут на doninisklep.com (и из других очередей — галочка
+        # «загружать и на мой сайт»); очереди досок — только свои сайты-доски
+        if site_q:
+            prods = [p for p in engine.state["products"].values() if "doninisklep" in (p.get("sites") or {}) or p.get("line") == "site"]
+            sts = lambda p: [st for sid, st in p["sites"].items() if sid == "doninisklep"]
+        else:
+            prods = [p for p in engine.state["products"].values() if p.get("line") == l["id"]]
+            sts = lambda p: [st for sid, st in p["sites"].items() if sid != "doninisklep"]
         active = [p for p in prods if p["status"] != "archived"]
         today = str(__import__("datetime").date.today())
-        waiting = sum(1 for p in active if not p["sites"] or any(st.get("status") in ("pending", "running") for st in p["sites"].values()))
-        errors = sum(1 for p in active if any(st.get("status") == "error" for st in p["sites"].values()))
-        done_today = sum(1 for p in prods for st in p["sites"].values()
+        waiting = sum(1 for p in active if not p["sites"] or any(st.get("status") in ("pending", "running") for st in sts(p)))
+        errors = sum(1 for p in active if any(st.get("status") == "error" for st in sts(p)))
+        done_today = sum(1 for p in prods for st in sts(p)
                          if st.get("status") == "done" and str(st.get("at") or "").startswith(today))
         run = C.line_run(l)
         if l["id"] == "site":
@@ -625,11 +677,15 @@ def create_app(engine):
             a = sup.get("auto")
             working = run == "run" and bool(a and a.get("owner") == "program")
             status = ""
-        return {"id": l["id"], "name": l["name"], "group": l.get("group") or ("main" if l["name"] in C.MAIN_QUEUES else "more"),
+        return {"id": l["id"], "name": l["name"], "group": l.get("group") or ("main" if l["name"] in C.MAIN_QUEUES else "more"), "no_price": bool(l.get("no_price")),
                 "run": run, "working": working, "status": status, "waiting": waiting, "errors": errors,
                 "done_today": done_today, "total": len(active), "sites": l.get("sites", []), "folder": l.get("folder", ""),
                 "template": l.get("template", ""), "default_price": l.get("default_price", 0),
-                "default_size": l.get("default_size", "")}
+                "default_size": l.get("default_size", ""), "woo_template": l.get("woo_template", ""),
+                "woo_price_tpl": bool(l.get("woo_price_tpl")),
+                "blur_brand": bool(l.get("blur_brand")),
+                "to_site": not site_q and "doninisklep" in l.get("sites", []),
+                "also": [x["name"] for x in engine.cfg["lines"] if x["id"] != "site" and "doninisklep" in x.get("sites", [])] if site_q else []}
 
     @app.get("/api/queues")
     async def queues():
@@ -678,12 +734,24 @@ def create_app(engine):
                     n += 1
             if n:
                 engine.save()
+        if state == "run" and lid != "site" and "doninisklep" in (ln.get("sites") or []):
+            sl = next((l for l in cfg["lines"] if l["id"] == "site"), None)
+            if sl and C.line_run(sl) != "run":
+                sl["run"], sl["paused"] = "run", False
+                C.save_config(cfg)
+                engine.cfg = C.load_config()
+                engine.log(f"Очередь «{sl['name']}»: ▶ запущена (её товары идут и на мой сайт)")
         if state == "run":
             sup["known"], sup["last_start"] = set(), 0.0  # запустить сразу, не ждать
+        if state != "run" and lid != "site" and not board_lines("run"):
+            # все очереди досок стоят — останавливаем авто-режим расширения, даже если его запускали в браузере
+            await bridge_send({"type": "autoStop", "reason": "остановлено в программе"}, 10)
         if state == "stop" and lid != "site":
             pids = [p["id"] for p in engine.state["products"].values() if p.get("line") == lid]
             await bridge_send({"type": "closeJobs", "pids": pids}, 15)
         words = {"run": "▶ запущена", "pause": "⏸ пауза (текущий товар доделается)", "stop": "■ остановлена"}
+        if lid == "site" and state != "run":
+            words[state] += " — загрузка на сайт из всех очередей стоит"
         engine.log(f"Очередь «{ln['name']}»: {words[state]}" + (f"; на паузу: {', '.join(paused_others)}" if paused_others else ""))
         try:
             await supervise_once()
@@ -697,7 +765,10 @@ def create_app(engine):
         from urllib.parse import quote
         names = {s["id"]: s["name"] for s in C.load_sites()}
         out = []
-        prods = [p for p in engine.state["products"].values() if p.get("line") == lid]
+        if lid == "site":
+            prods = [p for p in engine.state["products"].values() if p.get("line") == "site" or "doninisklep" in (p.get("sites") or {})]
+        else:
+            prods = [p for p in engine.state["products"].values() if p.get("line") == lid]
         if tab == "done":
             prods = [p for p in prods if any(st.get("status") == "done" for st in p["sites"].values())]
             prods.sort(key=lambda p: max((str(st.get("at") or "") for st in p["sites"].values()), default=""), reverse=True)
@@ -722,6 +793,57 @@ def create_app(engine):
                                    "shot": "/api/shot?path=" + quote(st["shot"]) if st.get("shot") else ""}
                                   for sid, st in p["sites"].items()]})
         return {"products": out, "total": len(prods)}
+
+    @app.get("/api/insta")
+    async def insta_get():
+        from . import insta
+        ct = next((t for t in engine.cfg.get("custom_templates") or [] if t.get("id") == "insta"), {"langs": {}})
+        return {"cfg": insta.icfg(engine.cfg), "langs": insta.LANGS, "texts": ct.get("langs") or {}, "story_default": insta.STORY_TEXT,
+                "status": insta.status(engine.cfg, engine.state)}
+
+    @app.get("/api/insta/story_preview")
+    async def insta_story_preview(lang: str = "PL", text: str = ""):
+        from . import insta
+        p = next((x for x in engine.state["products"].values() if x.get("line") == "insta" and x.get("photos")), None) or             next((x for x in engine.state["products"].values() if x.get("photos") and Path(x["photos"][0]).exists()), None)
+        if not p:
+            raise HTTPException(404, "нет товара с фото для примера")
+        src = next((x for x in p["photos"] if Path(x).exists()), None)
+        if not src:
+            raise HTTPException(404, "фото не найдено")
+        fake = {"id": "_story_preview", "code": p.get("code"), "brand": p.get("brand", ""), "name": p.get("name", ""), "folder": p.get("folder", "")}
+        f = await asyncio.to_thread(insta.story_image, fake, src, lang, text or insta.icfg(engine.cfg).get("story_text"))
+        return FileResponse(f, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/insta")
+    async def insta_set(req: Request):
+        from . import insta
+        d = await req.json()
+        cfg = C.load_config()
+        ic = insta.icfg(cfg)
+        if d.get("lang") in insta.LANGS:
+            ic["lang"] = d["lang"]
+            for sid in (insta.POST, insta.STORY):
+                s = C.get_site(sid)
+                if s:
+                    s["lang"] = d["lang"]
+                    C.save_site(s)
+        for k in ("posts_per_day", "stories_per_day"):
+            if k in d:
+                ic[k] = max(0, min(50, int(d[k] or 0)))
+        if isinstance(d.get("hours"), list) and len(d["hours"]) == 2:
+            ic["hours"] = [max(0, min(23, int(d["hours"][0]))), max(1, min(24, int(d["hours"][1])))]
+        if "story_text" in d:
+            ic["story_text"] = str(d["story_text"] or "").strip()[:40]
+        cfg["insta"] = ic
+        if isinstance(d.get("texts"), dict):
+            ct = next((t for t in cfg.get("custom_templates") or [] if t.get("id") == "insta"), None)
+            if ct is not None:
+                for lang, tx in d["texts"].items():
+                    if lang in insta.LANGS and isinstance(tx, dict):
+                        ct["langs"][lang] = {"title": str(tx.get("title") or ""), "body": str(tx.get("body") or "")}
+        C.save_config(cfg)
+        engine.cfg = C.load_config()
+        return {"ok": True}
 
     @app.post("/api/queue_new")
     async def queue_new(req: Request):
@@ -757,7 +879,16 @@ def create_app(engine):
                 raise HTTPException(400, "Цена — это число")
         if "sites" in d and lid != "site":
             known = {s["id"] for s in C.load_sites()}
-            ln["sites"] = [s for s in d["sites"] if s in known]
+            keep_site = "doninisklep" in ln.get("sites", [])
+            ln["sites"] = [s for s in d["sites"] if s in known and s != "doninisklep"] + (["doninisklep"] if keep_site else [])
+        if "to_site" in d and lid != "site":
+            ln["sites"] = [s for s in ln.get("sites", []) if s != "doninisklep"] + (["doninisklep"] if d["to_site"] else [])
+        if "woo_template" in d:
+            ln["woo_template"] = str(d["woo_template"] or "").strip()
+        if "woo_price_tpl" in d:
+            ln["woo_price_tpl"] = bool(d["woo_price_tpl"])
+        if "blur_brand" in d:
+            ln["blur_brand"] = bool(d["blur_brand"])
         if d.get("group") in ("main", "more"):
             ln["group"] = d["group"]
         C.save_config(cfg)
@@ -1116,10 +1247,14 @@ def create_app(engine):
             base = (Path(__file__).parent / "VERSION").read_text("utf-8").strip() or "4.2"
         except OSError:
             base = "4.2"
-        try:
-            web = hashlib.sha1((Path(__file__).parent / "web" / "index.html").read_bytes()).hexdigest()[:8]
-        except OSError:
-            web = ""
+        # окно программы: index.html и все файлы нового окна (web/ui) — поменялся любой, окно предложит обновиться
+        hw = hashlib.sha1()
+        for f in [Path(__file__).parent / "web" / "index.html", *sorted((Path(__file__).parent / "web" / "ui").glob("*"))]:
+            try:
+                hw.update(f.name.encode()); hw.update(f.read_bytes())
+            except OSError:
+                pass
+        web = hw.hexdigest()[:8]
         return f"{base}-{h.hexdigest()[:8]}", web
 
     @app.get("/api/app/pending")
@@ -1457,6 +1592,13 @@ def create_app(engine):
                 p.pop("no_brand", None)
             elif act == "brand_off":
                 p["no_brand"] = True
+            elif act == "resite":  # выставить на этот сайт ещё раз (например, обновить товар на своём сайте)
+                st = (p.get("sites") or {}).get(str(val))
+                if st:
+                    st.update(status="pending", error=None)
+                    if p.get("status") == "archived":
+                        p["status"] = "queued"
+                        p.pop("archived_at", None)
             elif act == "top":  # выставить первыми
                 p["added"] = f"2000-01-01T00:00:{n:02d}"
             else:
@@ -1807,6 +1949,13 @@ def create_app(engine):
         f = C.DATA / "manager_overrides.json"
         old = f.read_text(encoding="utf-8") if f.exists() else ""
         new = _json.dumps(ov, ensure_ascii=False, sort_keys=True)
+        import hashlib as _h
+        rev_old = _h.md5(old.encode("utf-8")).hexdigest()[:12]
+        base = data.get("base")
+        if new != old and base and base != rev_old and not data.get("force"):
+            # Manager был открыт со СТАРЫМИ правками (до чужих изменений) — не затираем ими свежие
+            engine.log("⚠️ Donini Manager прислал устаревшие правки (открыт давно) — не принял. Обновите страницу Manager (F5)")
+            return {"ok": False, "stale": True, "rev": rev_old}
         if new != old:
             f.write_text(new, encoding="utf-8")
             changed = True
@@ -1816,7 +1965,7 @@ def create_app(engine):
             own = sum(1 for p in engine.state["products"].values() if p["status"] != "archived" and p.get("texts"))
             if own:
                 engine.log(f"ℹ️ У {own} товаров в очереди свой текст (✏️) — он важнее шаблона. Чтобы взять новый шаблон: «🧾 Тексты по шаблону»")
-        return {"ok": True, "changed": changed}
+        return {"ok": True, "changed": changed, "rev": _h.md5(new.encode("utf-8")).hexdigest()[:12]}
 
     @app.post("/api/templates/import")
     async def import_templates(req: Request):
@@ -1916,6 +2065,283 @@ def create_app(engine):
         engine.log(f"🌐 Сайт подключён: категорий {len(lists['categories'])}, атрибутов {len(lists['attributes'])}")
         return lists
 
+    @app.post("/api/woo/template_check")
+    async def woo_template_check(req: Request):
+        ref = str((await req.json()).get("ref") or "").strip()
+        if not ref:
+            raise HTTPException(400, "Вставьте ссылку на товар-образец, его ID или артикул")
+        try:
+            t = await asyncio.to_thread(_woo_mod().Woo(engine.cfg).find_product, ref)
+        except Exception as e:
+            raise HTTPException(400, f"Товар-образец не найден: {e}")
+        return {"ok": True, "id": t.get("id"), "name": t.get("name"), "sku": t.get("sku"), "price": t.get("regular_price"),
+                "categories": [c.get("name") for c in t.get("categories") or []]}
+
+    @app.post("/api/woo/photo_scan")
+    async def woo_photo_scan(req: Request):
+        from . import site_photos
+        d = await req.json()
+        if not (engine.cfg.get("woo") or {}).get("ck"):
+            raise HTTPException(400, "Сначала подключите сайт: очередь «Мой сайт» → «⚙️ Настройки очереди»")
+        f = {}
+        if d.get("category"):
+            f["category"] = str(d["category"])
+        if (d.get("search") or "").strip():
+            f["search"] = d["search"].strip()
+        if d.get("after"):
+            f["after"] = str(d["after"])[:10] + "T00:00:00"
+        if d.get("brand"):
+            try:
+                a = await asyncio.to_thread(_brand_attr, _woo_mod().Woo(engine.cfg))
+            except Exception:
+                a = None
+            if a:
+                f["attribute"] = a.get("slug") or f"pa_{a['id']}"
+                f["attribute_term"] = str(d["brand"])
+        import re as _re
+        refs = [x.strip() for x in _re.split(r"[,;\s]+", str(d.get("refs") or "")) if x.strip()]
+        if not f and not refs and not d.get("all"):
+            raise HTTPException(400, "Выберите, что проверить: категорию, бренд, поиск, дату или список товаров")
+        if not site_photos.scan(engine, f, d.get("level") or None, engine.log, refs=refs, what=d.get("what") or ""):
+            raise HTTPException(400, "Проверка уже идёт")
+        return {"ok": True}
+
+    @app.get("/api/woo/photo_scan/status")
+    async def woo_photo_scan_status():
+        from . import site_photos
+        return {**site_photos.STATE, "result": site_photos.load_result()}
+
+    @app.post("/api/woo/photo_scan/stop")
+    async def woo_photo_scan_stop():
+        from . import site_photos
+        site_photos.STATE["stop"] = True
+        return {"ok": True}
+
+    # ---------- разовая правка товаров на сайте: убрать категорию и дописать бренд в название бижутерии ----------
+    JWFIX = {"state": "idle"}
+
+    def _jw_fix_plan(woo, cat_slug, overrides=None, only_ours=True):
+        import re as _re
+        from .brands import brand_of_product
+        w = engine.cfg.get("woo") or {}
+        cats = woo.wc("products/categories", params={"slug": cat_slug}) or []
+        if not cats:
+            raise RuntimeError(f"на сайте нет категории «{cat_slug}»")
+        cat = cats[0]
+        prods = woo.wc_all("products", params={"category": cat["id"], "status": "any",
+                                               "_fields": "id,name,sku,categories,attributes,permalink"})
+        ours = {str(p.get("code")): p for p in engine.state["products"].values() if p.get("line") == "jewelry"}
+        norm = lambda x: "".join(ch for ch in str(x).lower() if ch.isalnum())
+        plan, jw, other = [], 0, 0
+        nob = []
+        for wp in prods:
+            upd = {"id": wp["id"], "categories": [{"id": c["id"]} for c in wp.get("categories", []) if c["id"] != cat["id"]]}
+            name = wp.get("name") or ""
+            mine = ours.get(str(wp.get("sku") or ""))
+            new_name, brand = name, ""
+            if mine:
+                jw += 1
+                attrs = wp.get("attributes") or []
+                cur = ""
+                for at in attrs:
+                    if (w.get("brand_attr") and str(at.get("id")) == str(w["brand_attr"])) or norm(at.get("name")) in ("marka", "brand"):
+                        cur = (at.get("options") or [""])[0]
+                try:
+                    found = brand_of_product(mine)
+                except Exception:
+                    found = ""
+                brand = cur or (_woo_mod()._brand_term(woo, w["brand_attr"], found) if (found and w.get("brand_attr")) else found)
+                from .brands import detect_brand as _db
+                if _db(name):
+                    brand = brand if norm(brand) in norm(name) else ""  # в названии уже есть бренд — не трогаем
+                if not brand and not _db(name):
+                    ob = (overrides or {}).get(str(wp.get("sku") or ""))
+                    if ob:
+                        brand = _woo_mod()._brand_term(woo, w["brand_attr"], ob) if w.get("brand_attr") else ob
+                    else:
+                        nob.append([wp.get("sku"), name, mine.get("name"),
+                                    (mine.get("kept") or mine.get("photos") or [])[:4]])
+                if brand and norm(brand) not in norm(name):
+                    if _re.match(r"(?i)zawieszka", name):
+                        new_name = f"{brand} {name}"
+                    elif "," in name:
+                        i = name.index(",")
+                        new_name = f"{name[:i]} {brand}{name[i:]}"
+                    else:
+                        new_name = f"{name} {brand}"
+                    upd["name"] = new_name
+                if brand and not cur and w.get("brand_attr"):
+                    keep = [{"id": a2["id"], "options": a2.get("options") or [], "visible": a2.get("visible", True)}
+                            for a2 in attrs if a2.get("id")]
+                    keep.append({"id": int(w["brand_attr"]), "options": [brand], "visible": True})
+                    upd["attributes"] = keep
+            else:
+                other += 1
+                if only_ours:
+                    continue  # чужие товары не трогаем
+            plan.append((upd, name, new_name))
+        JWFIX["nobrand"] = len(nob)
+        JWFIX["nobrand_samples"] = nob[:40]
+        JWFIX["nobrand_all"] = nob
+        return cat, plan, jw, other
+
+    @app.post("/api/woo/jewelry_fix")
+    async def woo_jewelry_fix(req: Request):
+        """apply=false — только посчитать и показать примеры; apply=true — применить (пачками по 50)."""
+        d = await req.json()
+        apply = bool(d.get("apply"))
+        if JWFIX.get("state") == "running":
+            return JWFIX
+
+        def run():
+            woo = _woo_mod().Woo(engine.cfg)
+            cat, plan, jw, other = _jw_fix_plan(woo, d.get("category") or "rozne-towary-na-zywo",
+                                                   d.get("brands") or {}, not d.get("all"))
+            renamed = [(a, b) for _, a, b in plan if a != b]
+            JWFIX.update(state="planned", category=cat.get("name"), total=len(plan), jewelry=jw, other=other,
+                         renamed=len(renamed), samples=renamed[:15], done=0, errors=[])
+            if not apply:
+                return
+            JWFIX["state"] = "running"
+            engine.log(f"🛠 Сайт: убираю категорию «{cat.get('name')}» у {len(plan)} товаров, бренд в название — {len(renamed)}")
+            for i in range(0, len(plan), 50):
+                part = [u for u, _, _ in plan[i:i + 50]]
+                try:
+                    woo.wc("products/batch", "POST", {"update": part})
+                except Exception as e:
+                    JWFIX["errors"].append(str(e)[:200])
+                JWFIX["done"] = min(len(plan), i + 50)
+            JWFIX["state"] = "finished"
+            engine.log(f"✅ Сайт: готово — {JWFIX['done']} товаров, ошибок {len(JWFIX['errors'])}")
+
+        async def bg():
+            try:
+                await asyncio.to_thread(run)
+            except Exception as e:
+                JWFIX.update(state="error", error=str(e)[:300])
+        if apply:
+            asyncio.create_task(bg())
+            await asyncio.sleep(0.5)
+            return {"ok": True, "started": True}
+        await bg()
+        return JWFIX
+
+    SZEXP = {"state": "idle"}
+
+    def _sz_folders(root):
+        """Папки товаров, скачанных из WeChat (szwego): в них есть «описание.txt»."""
+        out = []
+        for line_dir in sorted(Path(root).iterdir()):
+            if not line_dir.is_dir() or line_dir.name.startswith("_"):
+                continue
+            for d in line_dir.iterdir():
+                if d.is_dir() and not d.name.startswith("_") and (d / "описание.txt").exists():
+                    out.append(d)
+        return out
+
+    @app.get("/api/szwego/stock")
+    async def szwego_stock():
+        """Сколько товаров из WeChat лежит в «Очереди» (по папкам очередей), фото и объём."""
+        def run():
+            res = {}
+            for d in _sz_folders(engine.cfg["queue_root"]):
+                r = res.setdefault(d.parent.name, {"items": 0, "photos": 0, "mb": 0.0})
+                r["items"] += 1
+                for f in d.iterdir():
+                    if f.is_file():
+                        if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+                            r["photos"] += 1
+                        r["mb"] += f.stat().st_size / 1048576
+            for r in res.values():
+                r["mb"] = round(r["mb"], 1)
+            return {"lines": res, "total": sum(r["items"] for r in res.values())}
+        return await asyncio.to_thread(run)
+
+    @app.post("/api/szwego/export")
+    async def szwego_export(req: Request):
+        """Копирует папки товаров из WeChat в другую папку (оригиналы остаются на месте)."""
+        d = await req.json()
+        dest = Path(d.get("dest") or "")
+        only = set(d.get("lines") or [])
+        if not str(dest) or not dest.is_absolute():
+            raise HTTPException(400, "укажите полный путь папки назначения")
+        if SZEXP.get("state") == "running":
+            return SZEXP
+
+        def run():
+            items = [x for x in _sz_folders(engine.cfg["queue_root"]) if not only or x.parent.name in only]
+            SZEXP.update(state="running", total=len(items), done=0, errors=[], dest=str(dest))
+            for x in items:
+                tgt = (dest / x.name) if d.get("flat") else (dest / x.parent.name / x.name)
+                try:
+                    if not tgt.exists():
+                        shutil.copytree(x, tgt)
+                    SZEXP["done"] += 1
+                except Exception as e:
+                    SZEXP["errors"].append(f"{x.name}: {e}")
+            SZEXP["state"] = "finished"
+            engine.log(f"📦 Товары из WeChat скопированы в «{dest}»: {SZEXP['done']} из {SZEXP['total']}")
+        import threading
+        threading.Thread(target=run, daemon=True).start()
+        await asyncio.sleep(0.5)
+        return SZEXP
+
+    @app.post("/api/szwego/to_site")
+    async def szwego_to_site(req: Request):
+        """Товары из WeChat в папке очереди -> ждут выгрузки на ещё один сайт (остальные сайты не трогаем)."""
+        d = await req.json()
+        lid, site, apply = d.get("line") or "bags", str(d.get("site") or ""), bool(d.get("apply"))
+        cfg = C.load_config()
+        ln = next((l for l in cfg["lines"] if l["id"] == lid), None)
+        if not ln or site not in {x["id"] for x in C.load_sites()}:
+            raise HTTPException(400, "нет такой очереди или сайта")
+        line_dir = Path(cfg["queue_root"]) / ln["folder"]
+
+        def run():
+            sz = {str(x) for x in _sz_folders(cfg["queue_root"]) if x.parent == line_dir}
+            by_folder = {}
+            for p in engine.state["products"].values():
+                if p.get("line") == lid and p.get("folder") in sz:
+                    by_folder[p["folder"]] = p
+            stats = {"wechat_folders": len(sz), "in_queue": len(by_folder), "not_in_queue": len(sz - set(by_folder)),
+                     "already_done": 0, "set_pending": 0}
+            for p in by_folder.values():
+                st = (p.setdefault("sites", {})).get(site)
+                if st and st.get("status") == "done":
+                    stats["already_done"] += 1
+                    continue
+                stats["set_pending"] += 1
+                if apply:
+                    p["sites"][site] = {"status": "pending", "error": None}
+                    if p.get("status") == "archived":
+                        p["status"] = "queued"
+                        p.pop("archived_at", None)
+            return stats
+        stats = await asyncio.to_thread(run)
+        if apply:
+            if site not in ln.get("sites", []):
+                ln["sites"] = list(ln.get("sites", [])) + [site]
+                C.save_config(cfg)
+                engine.cfg = C.load_config()
+            engine.save()
+            engine.log(f"🧳 Очередь «{ln['name']}»: {stats['set_pending']} товаров из WeChat ждут выгрузки на {site} "
+                       f"(очередь не запускаю)")
+        return stats
+
+    @app.get("/api/szwego/export")
+    async def szwego_export_status():
+        return SZEXP
+
+    @app.get("/api/woo/jewelry_fix")
+    async def woo_jewelry_fix_status():
+        return JWFIX
+
+    @app.post("/api/woo/photo_fix")
+    async def woo_photo_fix(req: Request):
+        from . import site_photos
+        items = (await req.json()).get("items") or []
+        return await asyncio.to_thread(site_photos.fix, engine, items, engine.log)
+
     @app.post("/api/woo/run")
     async def woo_run(req: Request):
         data = await req.json()
@@ -2007,10 +2433,41 @@ def create_app(engine):
         return FileResponse(p)
 
     # ---------- скачивание каталога 微商相册 (szwego.com) из расширения ----------
+    def _szwego_fix_sizes():
+        """Товары из WeChat без размера: размер «25cm» (одной цифрой) раньше не распознавался — берём из описание.txt."""
+        from . import szwego
+        n = 0
+        for p in list(engine.state["products"].values()):
+            if p.get("size") or p.get("status") == "archived" or not p.get("folder"):
+                continue
+            f = Path(p["folder"]) / "описание.txt"
+            try:
+                if not f.exists():
+                    continue
+                sizes = szwego.parse_sizes(f.read_text("utf-8", errors="ignore"))
+            except OSError:
+                continue
+            if not sizes:
+                continue
+            p["size"] = "\\".join(sizes) + " cm"
+            try:
+                inf = Path(p["folder"]) / "info.txt"
+                lines = [x for x in (inf.read_text("utf-8").splitlines() if inf.exists() else []) if not x.lower().startswith("размер")]
+                inf.write_text("\n".join([f"размер: {p['size']}"] + lines) + "\n", "utf-8")
+            except OSError:
+                pass
+            n += 1
+        if n:
+            engine.save()
+            engine.log(f"📏 WeChat: размер из описания подставлен у {n} товаров, где его не было")
+
     @app.post("/api/szwego/item")
     async def szwego_item(req: Request):
         from . import szwego
         d = await req.json()
+        if not getattr(engine, "_sz_sizes_fixed", False):
+            engine._sz_sizes_fixed = True
+            await asyncio.to_thread(_szwego_fix_sizes)
         ln = engine.line(d.get("line") or "") or engine.cfg["lines"][0]
         return await asyncio.to_thread(szwego.download_item, engine.cfg, ln, d.get("dest") or "downloads",
                                        d.get("shop") or "", d.get("item") or {}, bool(d.get("only_new", True)),
@@ -2073,6 +2530,29 @@ def create_app(engine):
             raise HTTPException(404, "товар не найден")
         return {"ok": True}
 
+    @app.post("/api/ext/diag_dump")
+    async def ext_diag_dump(req: Request):
+        """Снимок страницы в момент ошибки (кнопки и поля) — чтобы починить сценарий без перезаписи."""
+        import json as _json, re as _re
+        d = await req.json()
+        sid = _re.sub(r"[^a-z0-9_]", "", str(d.get("site") or "site"))[:40]
+        out = C.DATA / "diag"
+        out.mkdir(exist_ok=True)
+        (out / f"{sid}.json").write_text(_json.dumps(d, ensure_ascii=False, indent=1), "utf-8")
+        return {"ok": True}
+
+    @app.post("/api/helper/fail")
+    async def helper_fail(req: Request):
+        """Расширение не смогло выставить на сайт (режим «без меня») — сайт у товара помечается ошибкой с причиной."""
+        from datetime import datetime as _dt
+        d = await req.json()
+        p = prod(d.get("pid"))
+        st = p["sites"].get(d.get("site"))
+        if st and st.get("status") != "done":
+            st.update(status="error", error=(str(d.get("error") or "не получилось выставить")[:300]), at=_dt.now().isoformat(timespec="seconds"))
+            engine.save()
+        return {"ok": True}
+
     @app.post("/api/helper/skip")
     async def helper_skip(req: Request):
         d = await req.json()
@@ -2116,10 +2596,17 @@ def create_app(engine):
         else:
             off_lines = {l["id"] for l in engine.cfg["lines"] if l.get("paused")}
         prods, noprice = [], []
+        # Instagram: темп (N в день, пауза, часы) — сайт «закрыт», пока не подошло время; сторис — только после поста
+        from . import insta
+        closed = {sid for sid in ids if (ids[sid].get("insta") and not insta.gate(engine.cfg, engine.state, sid)[0])}
+        no_price_lines = {l["id"] for l in engine.cfg["lines"] if l.get("no_price")}
         for p in sorted(engine.state["products"].values(), key=lambda x: x["added"]):
             if p.get("line") in off_lines and p["status"] != "archived":
                 continue
             edit_only = p["status"] == "archived"
+            ed_run = bool(getattr(engine, "edit_run", 0))  # «Только исправить»: новые объявления не выставляем
+            if ed_run and not any(st.get("edit") for st in p["sites"].values()):
+                continue
             if edit_only and (engine.cfg.get("edit_paused") or not any(st.get("edit") for st in p["sites"].values())):
                 continue
             for sid, st in p["sites"].items():
@@ -2132,7 +2619,8 @@ def create_app(engine):
                     noprice.append(None)
             pend = [sid for sid, st in p["sites"].items() if st.get("status") in ("pending", "error")
                     and ((st.get("edit") and sid in all_ids and not engine.cfg.get("edit_paused"))  # исправления — и на выключенном сайте
-                         or (not st.get("edit") and not edit_only and sid in ids))]
+                         or (not st.get("edit") and not edit_only and not ed_run and sid in ids and sid not in closed
+                             and not (ids[sid].get("story") and (p["sites"].get(insta.POST) or {}).get("status") != "done")))]
             if not pend:
                 continue
             from . import photo_qc
@@ -2145,7 +2633,7 @@ def create_app(engine):
                         st.update(status="error", error=ALL_BAD)
                         noprice.append(p.get("code"))
                 continue
-            if not edit_only and not float(p.get("price") or 0) > 0:
+            if not edit_only and not float(p.get("price") or 0) > 0 and p.get("line") not in no_price_lines:
                 # без цены доски не дают выставить (OLX прячет доставку) — не открываем, сразу видно, что не так
                 for sid in pend:
                     st = p["sites"][sid]
@@ -2168,7 +2656,9 @@ def create_app(engine):
             lsites = {l["id"]: {x for x in l.get("sites", []) if x in ids} for l in engine.cfg["lines"]}
             by = {}
             for x in q:
-                full = {s["id"] for s in x["sites"]} >= lsites.get(x["line"], set())
+                # «⏫ Первыми» (дата добавления 2000-01-01) — вперёд, даже если товар уже выставлен на часть сайтов
+                top = str((engine.state["products"].get(x["id"]) or {}).get("added", "")).startswith("2000-")
+                full = top or {s["id"] for s in x["sites"]} >= lsites.get(x["line"], set())
                 by.setdefault(x["line"], ([], []))[0 if full else 1].append(x)
             groups = [a + b for a, b in by.values()]
             q = []
@@ -2228,14 +2718,17 @@ def create_app(engine):
                         x["url"] = _fill_url(x["url"], p, ad_id)
                 out.append({"site": {"id": sid, "name": s["name"], "start_url": start or s["start_url"], "edit": True,
                                      "confirm": bool(ed.get("confirm"))},
-                            "steps": ensure_publish(steps), "ad": public_ad(ad), "photos": []})
+                            "steps": ensure_publish(steps), "ad": {**public_ad(ad), **({"remove": ed["remove"]} if ed.get("remove") else {})}, "photos": []})
                 out[-1]["site"]["steps"] = out[-1].pop("steps")
                 continue
             photos = await asyncio.to_thread(images.prepare, p, engine.cfg.get("photo_max_side", 1600), s.get("max_photos") or None)
             while images.LAST_ERRORS:
                 engine.log("⚠️ " + images.LAST_ERRORS.pop(0))
+            if s.get("story") and photos:
+                from . import insta
+                photos = [await asyncio.to_thread(insta.story_image, p, photos[0], s.get("lang", "PL"), insta.icfg(engine.cfg).get("story_text"))]
             ad = engine.build_ad(p, s, photos)
-            out.append({"site": {"id": sid, "name": s["name"], "start_url": s["start_url"],
+            out.append({"site": {"id": sid, "name": s["name"], "start_url": s["start_url"], "mobile": bool(s.get("mobile")),
                                  "steps": ensure_publish(engine.scenario_for(s, p["line"]))},
                         "ad": public_ad(ad), "photos": [file_url(x) for x in photos]})
         if not out:
@@ -2245,6 +2738,8 @@ def create_app(engine):
     # ---------- исправление уже выставленных объявлений (например, название не по тому шаблону) ----------
     def _ad_id(st):
         import re as _re
+        if st.get("ad_id"):  # номер объявления, привязанный вручную (со страницы «Мои объявления» сайта)
+            return str(st["ad_id"])
         u = st.get("url") or ""
         m = _re.search(r"product_id=(\d+)", u) or _re.search(r"[?&]id=(\d+)", u) or _re.search(r"(\d{6,})", u)
         return m.group(1) if m else ""
@@ -2256,30 +2751,62 @@ def create_app(engine):
         u = (s.get("edit_url") or "").strip()
         return _fill_url(u, p, ad_id) if u else ""
 
+    def _word_rx(find):
+        # слово без учёта регистра и акцентов: Hermes = Hermès = HERMES
+        import re as _re
+        pat = "".join("[eèéêë]" if ch.lower() in "eèéêë" else _re.escape(ch) for ch in find)
+        return _re.compile(r"(?<![\w])" + pat + r"(?![\w])", _re.I)
+
+    def _remove_word(t, find):
+        import re as _re
+        return _re.sub(r"\s{2,}", " ", _re.sub(r"\s+,", ",", _word_rx(find).sub(" ", t or ""))).strip(" ,-")
+
     def _edit_candidates(d):
         sites = set(d.get("sites") or [])
         day = (d.get("date") or "").strip()
+        day_to = (d.get("date_to") or "").strip() or day
         find = (d.get("find") or "").strip()
+        remove = bool(find and not (d.get("replace") or "").strip())  # новое название пустое — слово просто убираем
+        rx = _word_rx(find) if remove else None
+        only_ids = {str(x) for x in (d.get("ad_ids") or [])}
+        only_lines = set(d.get("lines") or [])
+        only_codes = {str(x) for x in (d.get("codes") or [])}  # только товары с этими кодами  # только товары этих очередей (например, «Сумки»)
         out = []
         for p in engine.state["products"].values():
+            if only_codes and str(p.get("code")) not in only_codes:
+                continue
+            if only_lines and p.get("line") not in only_lines:
+                continue
             for sid, st in (p.get("sites") or {}).items():
                 # уже поставленные в работу тоже берём — повторный запуск обновляет им новое название
                 if sid not in sites or not (st.get("status") == "done" or st.get("edit")):
                     continue
-                if day and not str((st.get("edit") or {}).get("prev_at") or st.get("at") or "").startswith(day):
+                at = str((st.get("edit") or {}).get("prev_at") or st.get("at") or "")[:10]
+                if day and not (min(day, day_to) <= at <= max(day, day_to)):
                     continue
+                if only_ids and str(_ad_id(st) or "") not in only_ids:
+                    continue  # только эти объявления (номера на сайте)
+                if rx and not rx.search(" ".join(str(p.get(k) or "") for k in ("name", "brand", "folder")) + " " + str(st.get("title") or "")):
+                    continue  # убираем слово — берём только товары, где оно есть (например, бренд Hermes)
                 out.append((p, sid, st))
         out.sort(key=lambda x: str(x[2].get("at") or ""))
         return out, find
 
+    def st_title(p, s):
+        return str(((p.get("sites") or {}).get(s.get("id")) or {}).get("title") or "")
+
     def _new_title(p, s, find, repl):
         ad = engine.build_ad(p, s, [])
         t = ad["title"]
+        if find and not repl:
+            return _remove_word(st_title(p, s) or t, find)
         if find and find.lower() in t.lower():
             import re as _re
             return _re.sub(_re.escape(find), repl, t, flags=_re.I).strip()
         # бренд остаётся в названии (как было в выставленном объявлении), если у товара он не выключен
         brand = "" if p.get("no_brand") else (ad.get("brand") or p.get("brand") or "")
+        if brand and brand.lower() not in t.lower():
+            brand = ""  # выгрузка без бренда (в обычном названии его нет) — и в исправленном не ставим
         if brand and brand.lower() in repl.lower():
             brand = ""
         return " ".join(x for x in (repl, brand, str(p.get("code") or "")) if x).strip()
@@ -2309,6 +2836,8 @@ def create_app(engine):
     @app.post("/api/edit/preview")
     async def edit_preview(req: Request):
         d = await req.json()
+        if d.get("keep_title"):
+            d["find"] = d["replace"] = ""
         cands, find = _edit_candidates(d)
         repl = (d.get("replace") or "").strip()
         by = {}
@@ -2318,7 +2847,7 @@ def create_app(engine):
         res = []
         for sid, items in by.items():
             s = sites.get(sid) or {"id": sid, "name": sid}
-            samples = [{"code": p.get("code"), "ad_id": _ad_id(st), "title": _new_title(p, s, find, repl) if repl else ""} for p, st in items[:6]]
+            samples = [{"code": p.get("code"), "ad_id": _ad_id(st), "title": _new_title(p, s, find, repl) if (repl or find) else ""} for p, st in items[:6]]
             res.append({"site": sid, "name": s.get("name", sid), "count": len(items), "samples": samples,
                         "no_id": sum(1 for p, st in items if not _ad_id(st)),
                         "edit_url": s.get("edit_url", ""), "edit_steps": len((s.get("scenarios") or {}).get("__edit") or [])})
@@ -2328,8 +2857,12 @@ def create_app(engine):
     async def edit_start(req: Request):
         d = await req.json()
         repl = (d.get("replace") or "").strip()
-        if not repl:
-            raise HTTPException(400, "Впишите новое название")
+        keep = bool(d.get("keep_title"))  # название не меняем — только шаги записи исправления (например, «Płeć» на OLX)
+        if keep:
+            d["find"] = d["replace"] = ""
+            repl = ""
+        if not keep and not repl and not (d.get("find") or "").strip():
+            raise HTTPException(400, "Впишите новое название (или только «Было в названии» — тогда это слово просто уберётся)")
         cands, find = _edit_candidates(d)
         sites = {s["id"]: s for s in C.load_sites()}
         for sid in {sid for _, sid, _ in cands}:
@@ -2349,16 +2882,38 @@ def create_app(engine):
         for p, sid, st in cands:
             if test and sid in seen:
                 continue  # проверка: только первое объявление на каждом сайте
-            t = _new_title(p, sites[sid], find, repl)
-            if st.get("title") == t:
+            t = engine.build_ad(p, sites[sid], [])["title"] if keep else _new_title(p, sites[sid], find, repl)
+            if not keep and st.get("title") == t and not (find and not repl):
                 continue  # уже исправлено на это название
-            st["edit"] = {"title": t, "prev_at": st.get("at"), **({"confirm": True} if test else {})}
+            st["edit"] = {"title": t, "prev_at": st.get("at"), **({"remove": find} if (find and not repl) else {}), **({"confirm": True} if test else {})}
             st["status"] = "pending"
             seen.add(sid)
             n += 1
         engine.save()
         engine.log(f"✏️ Исправление объявлений: поставлено в работу {n} (сайты: {', '.join(sorted({sites[s]['name'] for _, s, _ in cands}))}). Запустите «▶ Авто» или «Пачкой».")
         return {"ok": True, "count": n}
+
+    @app.post("/api/edit/run")
+    async def edit_run():
+        """Только исправления: авто-режим берёт одни исправления, новые товары очереди не выставляет."""
+        engine.edit_run = _time.time()
+        prods = [p for p in ext_state_data()["products"] if p.get("edit")]
+        if not prods:
+            engine.edit_run = 0
+            return {"ok": False, "error": "Нет объявлений в работе — сначала нажмите «▶ Исправить все»"}
+        a = sup.get("auto")
+        if a and a.get("on"):
+            await bridge_send({"type": "autoStop", "reason": "переключаю на исправления"}, 10)
+            await asyncio.sleep(1)
+        p = prods[0]
+        res = await bridge_send({"type": "autoStart", "pid": p["id"], "sites": [s["id"] for s in p["sites"]],
+                                 "allSites": [s["id"] for s in p["sites"]], "line": "", "lineName": "исправления", "owner": ""}, 30)
+        rr = res.get("result") or {}
+        if not res.get("ok") or rr.get("ok") is False:
+            engine.edit_run = 0
+            return {"ok": False, "error": rr.get("error") or res.get("error") or "Расширение не ответило"}
+        engine.log(f"✏️ Только исправить: запущено, объявлений {len(prods)} — новые товары не выставляются")
+        return {"ok": True, "count": len(prods)}
 
     @app.get("/api/edit/status")
     async def edit_status():
@@ -2371,7 +2926,7 @@ def create_app(engine):
                 if st.get("edit"):
                     left += 1
                     err += st.get("status") == "error"
-        return {"left": left, "errors": err, "done": getattr(engine, "edit_done", 0), "paused": bool(engine.cfg.get("edit_paused")), "manual": manual}
+        return {"left": left, "errors": err, "run": bool(getattr(engine, "edit_run", 0)), "done": getattr(engine, "edit_done", 0), "paused": bool(engine.cfg.get("edit_paused")), "manual": manual}
 
     @app.post("/api/edit/pause")
     async def edit_pause(req: Request):
@@ -2395,6 +2950,144 @@ def create_app(engine):
         engine.save()
         engine.log(f"✏️ Исправление объявлений отменено: {n} шт. остались как были")
         return {"ok": True, "count": n}
+
+    # ---------- замыливание бренда на фото ----------
+    def _blur_row(p):
+        b = p.get("blur") or {}
+        files = []
+        for fn, r in (b.get("files") or {}).items():
+            if r.get("n"):
+                files.append({"name": fn, "path": r.get("path"), "orig": r.get("orig"), "text": r.get("text", ""), "n": r["n"]})
+        ln = engine.line(p.get("line")) or {}
+        return {"id": p["id"], "code": p.get("code"), "name": p.get("name"), "line": ln.get("name", p.get("line")),
+                "status": b.get("status", ""), "at": b.get("at", ""), "blurred": len(files), "total": b.get("total", 0),
+                "error": b.get("error", "") or next((r.get("err") for r in (b.get("files") or {}).values() if r.get("err")), ""), "files": files, "archived": p.get("status") == "archived",
+                "thumb": next((x for x in (p.get("photos") or []) if Path(x).exists()), "")}
+
+    @app.get("/api/blur/list")
+    async def blur_list():
+        rows = [_blur_row(p) for p in engine.state["products"].values() if p.get("blur")]
+        rows.sort(key=lambda r: (r["status"] not in ("work", "wait"), r["status"] != "error", r["at"]), reverse=False)
+        order = {"work": 0, "wait": 1, "error": 2, "done": 3}
+        rows.sort(key=lambda r: (order.get(r["status"], 4), "" if r["status"] in ("work", "wait") else "~" + r["at"]))
+        done = [r for r in rows if r["status"] == "done"]
+        done.sort(key=lambda r: r["at"], reverse=True)
+        rows = [r for r in rows if r["status"] != "done"] + done
+        import threading as _th
+        from . import brand_blur as _bb
+        return {"rows": rows[:400], "paused": bool(engine.cfg.get("blur_paused")),
+                "loop": any(t.name == "brand_blur" and t.is_alive() for t in _th.enumerate()), "beat": getattr(_bb, "BEAT", ""),
+                "left": sum(1 for r in rows if r["status"] in ("wait", "work")),
+                "auto": [l["id"] for l in engine.cfg.get("lines", []) if l.get("blur_brand")]}
+
+    @app.post("/api/blur/add")
+    async def blur_add(req: Request):
+        """Поставить товары на замыливание: {ids} или {codes} или {line} (все невыставленные товары очереди)."""
+        d = await req.json()
+        ids = set(d.get("ids") or [])
+        codes = {str(c).strip() for c in (d.get("codes") or []) if str(c).strip()}
+        line = d.get("line")
+        n = 0
+        from datetime import datetime
+        now = datetime.now().isoformat(timespec="seconds")
+        for p in engine.state["products"].values():
+            hit = p["id"] in ids or (codes and str(p.get("code")) in codes) or (line and p.get("line") == line and p.get("status") != "archived")
+            if not hit or (p.get("blur") or {}).get("status") in ("wait", "work"):
+                continue
+            files = (p.get("blur") or {}).get("files") or {}
+            p["blur"] = {"status": "wait", "at": now, "files": files if d.get("keep") else {k: v for k, v in files.items() if v.get("n")}}
+            n += 1
+        engine.save()
+        engine.log(f"🫥 На замыливание бренда: {n} товаров")
+        return {"ok": True, "count": n}
+
+    @app.post("/api/blur/restore")
+    async def blur_restore(req: Request):
+        """Вернуть оригинал: {id, name} — одно фото, {id} — все фото товара."""
+        from . import brand_blur
+        d = await req.json()
+        p = engine.state["products"].get(d.get("id"))
+        if not p:
+            raise HTTPException(404, "Нет такого товара")
+        n = brand_blur.restore(p, d.get("name"))
+        engine.save()
+        return {"ok": True, "count": n}
+
+    @app.post("/api/blur/forget")
+    async def blur_forget(req: Request):
+        """Убрать товары из списка замыливания (фото остаются как есть). {ids} или {all_done: true}."""
+        d = await req.json()
+        ids = set(d.get("ids") or [])
+        n = 0
+        for p in engine.state["products"].values():
+            b = p.get("blur")
+            if b and (p["id"] in ids or (d.get("all_done") and b.get("status") == "done")):
+                if b.get("status") == "work":
+                    continue
+                p.pop("blur", None)
+                n += 1
+        engine.save()
+        return {"ok": True, "count": n}
+
+    @app.get("/api/blur/debug")
+    async def blur_debug(path: str):
+        """Что распознано на фото (для проверки): все надписи и какие из них — бренд."""
+        from . import brand_blur, cn_text
+        from PIL import Image, ImageOps
+        import time as _t
+        t0 = _t.time()
+        def run():
+            with Image.open(path) as im0:
+                im = ImageOps.exif_transpose(im0).convert("RGB")
+            if cn_text.engine(engine.log) is None:
+                lines = brand_blur._win_ocr(im)
+                mode = "windows"
+            else:
+                mode = "rapidocr"
+                lines = [b + ("",) for b in []]
+                bx, _ = brand_blur.find_boxes(path, engine.log)
+                lines = bx
+            return mode, lines
+        try:
+            mode, lines = await asyncio.to_thread(run)
+        except Exception as e:
+            import traceback
+            return {"error": f"{e.__class__.__name__}: {e}", "tb": traceback.format_exc()[-1500:]}
+        return {"mode": mode, "sec": round(_t.time() - t0, 1),
+                "lines": [{"t": l[4], "brand": bool(brand_blur.is_brand_text(l[4])), "box": [round(v) for v in l[:4]]} for l in lines]}
+
+    @app.post("/api/blur/pause")
+    async def blur_pause(req: Request):
+        d = await req.json()
+        cfg = C.load_config()
+        cfg["blur_paused"] = bool(d.get("on"))
+        C.save_config(cfg)
+        engine.cfg = C.load_config()
+        return {"ok": True}
+
+    @app.post("/api/edit/ad_ids")
+    async def edit_ad_ids(req: Request):
+        """Привязать номера объявлений к кодам товаров: {site, ids: {код: номер}} — для ссылки исправления с {ad_id}."""
+        d = await req.json()
+        sid = d.get("site")
+        ids = {str(k): str(v) for k, v in (d.get("ids") or {}).items()}
+        n, miss = 0, []
+        by = {}
+        for p in engine.state["products"].values():
+            by.setdefault(str(p.get("code")), []).append(p)
+        for code, aid in ids.items():
+            hit = False
+            for p in by.get(code, []):
+                st = (p.get("sites") or {}).get(sid)
+                if st is not None:
+                    st["ad_id"] = aid
+                    hit = True
+            n += hit
+            if not hit:
+                miss.append(code)
+        engine.save()
+        engine.log(f"✏️ {sid}: привязано номеров объявлений {n}" + (f", нет в программе: {', '.join(miss[:15])}" if miss else ""))
+        return {"ok": True, "count": n, "missing": miss}
 
     @app.post("/api/edit/site")
     async def edit_site(req: Request):
@@ -2427,8 +3120,12 @@ def create_app(engine):
             return {"site": {"id": s["id"], "name": s["name"], "start_url": start}, "line_name": "✏️ исправление",
                     "ad": public_ad(ad), "photos": []}
         ad = await asyncio.to_thread(engine.sample_ad, s, line)
+        if s.get("story") and ad.get("photos"):
+            from . import insta
+            fake = {"id": "_story_sample", "code": ad.get("code"), "brand": ad.get("brand", "")}
+            ad["photos"] = [await asyncio.to_thread(insta.story_image, fake, ad["photos"][0], s.get("lang", "PL"), insta.icfg(engine.cfg).get("story_text"))]
         ln = engine.line(line)
-        return {"site": {"id": s["id"], "name": s["name"], "start_url": s["start_url"]},
+        return {"site": {"id": s["id"], "name": s["name"], "start_url": s["start_url"], "mobile": bool(s.get("mobile"))},
                 "line_name": ln["name"] if ln else "",
                 "ad": public_ad(ad), "photos": [file_url(x) for x in ad["photos"]]}
 

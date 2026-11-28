@@ -248,6 +248,48 @@ PHONECASES["BE"] = PHONECASES["NL"]
 BUILT_IN["phonecases"] = PHONECASES
 TYPE_LABELS["phonecases"] = "Чехлы"
 
+# ---- Бижутерия: свой текст для серёг, колец, подвесок и браслетов (тип ставится товару при скачивании) ----
+JEWELRY_NOUNS = {  # серьги, кольцо, подвеска, браслет, бижутерия (общее)
+    "PL": ("Kolczyki damskie", "Pierścionek damski", "Naszyjnik damski z zawieszką", "Bransoletka damska", "Biżuteria damska"),
+    "HU": ("Női fülbevaló", "Női gyűrű", "Női nyaklánc medállal", "Női karkötő", "Női ékszer"),
+    "DE": ("Damen Ohrringe", "Damen Ring", "Damen Halskette mit Anhänger", "Damen Armband", "Damenschmuck"),
+    "ES": ("Pendientes de mujer", "Anillo de mujer", "Collar con colgante de mujer", "Pulsera de mujer", "Bisutería de mujer"),
+    "NL": ("Dames oorbellen", "Dames ring", "Dames ketting met hanger", "Dames armband", "Dames sieraden"),
+    "PT": ("Brincos femininos", "Anel feminino", "Colar feminino com pingente", "Pulseira feminina", "Bijutaria feminina"),
+    "RO": ("Cercei de damă", "Inel de damă", "Colier de damă cu pandantiv", "Brățară de damă", "Bijuterii de damă"),
+    "HR": ("Ženske naušnice", "Ženski prsten", "Ženska ogrlica s privjeskom", "Ženska narukvica", "Ženski nakit"),
+    "CZ": ("Dámské náušnice", "Dámský prsten", "Dámský náhrdelník s přívěskem", "Dámský náramek", "Dámské šperky"),
+    "GR": ("Γυναικεία σκουλαρίκια", "Γυναικείο δαχτυλίδι", "Γυναικείο κολιέ με μενταγιόν", "Γυναικείο βραχιόλι", "Γυναικεία κοσμήματα"),
+}
+JEWELRY_BODY = {  # (подпись размера, остальной текст)
+    "PL": ("Rozmiar", "Materiał: wysokiej jakości metal, cyrkonie\nCzas dostawy: ok. 14 dni.\nDoskonała jakość.\nZdjęcia rzeczywistego produktu!\n\nPłatność za pobraniem lub przelewem.\nIdealny prezent!"),
+    "HU": ("Méret", "Anyag: kiváló minőségű fém, cirkónia\n\nA fotók valódiak!\n\nA minőség kiváló!\n\nAjándéknak is tökéletes!!!\n\nSzállítás 2–4 héten belül"),
+    "DE": ("Größe", "Material: hochwertiges Metall, Zirkonia\nLieferzeit: ca. 14 Tage.\nHervorragende Qualität.\nFotos vom tatsächlichen Produkt!\n\nZahlung per Nachnahme oder per Banküberweisung.\nIdeal als Geschenk!"),
+    "ES": ("Tamaño", "Material: metal de alta calidad, circonitas\nEntrega: Aprox. 4-5 días\nExcelente calidad\n¡Foto real!\n\nEnvío a cualquier país."),
+    "NL": ("Maat", "Materiaal: hoogwaardig metaal, zirkonia\nLevertijd: ongeveer 14 dagen.\nUitstekende kwaliteit.\nFoto's van het echte product!\n\nBetaling onder rembours of via bankoverschrijving.\nIdeaal als cadeau!"),
+    "PT": ("Tamanho", "Material: metal de alta qualidade, zircónias\nPrazo de entrega: aproximadamente 14 dias.\nQualidade excelente.\nFotos do produto real!\nPagamento à cobrança ou por transferência bancária.\nIdeal para oferecer como presente!"),
+    "RO": ("Mărime", "Material: metal de calitate superioară, zirconii\nTermen de livrare: aprox. 14 zile.\nCalitate excelentă.\nFotografii reale ale produsului!\n\nPlata ramburs sau prin transfer bancar.\nIdeal ca cadou!"),
+    "HR": ("Veličina", "Materijal: kvalitetan metal, cirkoni\nRok isporuke: oko 14 dana.\nOdlična kvaliteta.\nStvarne fotografije proizvoda!\n\nPlaćanje pouzećem ili bankovnim transferom.\nIdealno za poklon!"),
+    "CZ": ("Velikost", "Materiál: kvalitní kov, zirkony\nDoba dodání: cca 14 dní.\nVynikající kvalita.\nSkutečné fotografie produktu!\n\nPlatba na dobírku nebo bankovním převodem.\nIdeální jako dárek!"),
+    "GR": ("Μέγεθος", "Υλικό: μέταλλο υψηλής ποιότητας, ζιργκόν\nΧρόνος παράδοσης: περίπου 14 ημέρες.\nΕξαιρετική ποιότητα.\nΠραγματικές φωτογραφίες του προϊόντος!\n\nΠληρωμή με αντικαταβολή ή με τραπεζική μεταφορά.\nΙδανικό για δώρο!"),
+}
+JEWELRY_KINDS = ["jewelry_earrings", "jewelry_rings", "jewelry_necklaces", "jewelry_bracelets", "jewelry"]
+JEWELRY_LABELS = ["Бижутерия: серьги", "Бижутерия: кольца", "Бижутерия: подвески", "Бижутерия: браслеты", "Бижутерия"]
+
+
+def _jw(lang, i):
+    noun = JEWELRY_NOUNS[lang][i]
+    size_label, rest = JEWELRY_BODY[lang]
+    return {"title": lambda b, n=noun: f"{n} {b}".strip() if b else n,
+            "body": lambda s, sl=size_label, r=rest: (f"{sl}: {s}\n" if s else "") + r}
+
+
+for _i, _k in enumerate(JEWELRY_KINDS):
+    BUILT_IN[_k] = {lang: _jw(lang, _i) for lang in JEWELRY_NOUNS}
+    BUILT_IN[_k]["AT"] = BUILT_IN[_k]["DE"]
+    BUILT_IN[_k]["BE"] = BUILT_IN[_k]["NL"]
+    TYPE_LABELS[_k] = JEWELRY_LABELS[_i]
+
 # ---- Валюты (снимок курсов как в Donini, можно поменять в настройках) ----
 DEFAULT_RATES = {"EUR": 0.228504, "HUF": 84.103327, "RON": 1.210063, "CZK": 5.589892}
 LANG_CURRENCY = {"HU": "HUF", "DE": "EUR", "PT": "EUR", "ES": "EUR", "NL": "EUR", "PL": "PLN", "RO": "RON", "HR": "EUR", "CZ": "CZK",
@@ -408,6 +450,7 @@ def _build_texts_base(type_id, lang, size, code, brand="", custom=None):
         body = saved.get("body", "")
         # В своих шаблонах можно писать {size} и {brand} — подставятся автоматически.
         title = title.replace("{brand}", brand or "").strip()
+        body = body.replace("{brand}", brand or "")
         if "{size}" in body:
             body = body.replace("{size}", size or "")
         elif size:

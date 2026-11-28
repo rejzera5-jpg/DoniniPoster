@@ -22,6 +22,10 @@ function drawQueue(){
       <button class="big st" data-run="stop">■ Стоп</button>
     </div>
     <div class="small muted" id="qHint"></div>
+    ${site ? "" : `<div style="display:flex;gap:14px;align-items:center;margin:12px 0">
+      <button class="big bl" id="qBlurAll" style="flex:1" title="Размыть надписи с брендом (коробки, пакеты, бирки) на фото всех товаров, которые ждут в этой очереди">🫥 Замылить бренд на всех товарах очереди</button>
+      <label class="check" style="white-space:nowrap"><input type="checkbox" id="qBlurAuto" ${q.blur_brand ? "checked" : ""}> новые товары замыливать сами</label>
+      <span id="qBlurSt" class="small muted" style="min-width:150px"></span></div>`}
     <div id="qBatch"></div>
     <div class="tiles">
       <div class="tile click" data-tabgo="wait"><b id="tWait">0</b><span>ждут</span></div>
@@ -45,6 +49,7 @@ function drawQueue(){
         <button id="qFolder" title="Открыть папку этой очереди в проводнике">📂 Папка</button>
         <div class="menu" id="qMenu"><button id="qMenuBtn">⋯ Действия</button><div class="pop">
           ${site ? "" : `<button data-qa="batch">📦 Пачкой на один сайт…</button>`}
+          ${site ? `<button data-qa="sitephotos">🧹 Проверить фото на сайте…</button>` : ""}
           <button data-qa="mgr">🧾 Открыть шаблон в Donini Manager</button>
           <button data-qa="tplreset">↺ Все тексты — по шаблону</button>
           ${site ? "" : `<button data-qa="sizes">📏 Размеры с моего сайта (у кого нет)</button>`}
@@ -56,6 +61,16 @@ function drawQueue(){
       <div id="qList"></div>
     </div>`;
   $$("[data-run]", box).forEach(b => b.onclick = () => runQueue(b.dataset.run, QID));
+  if($("#qBlurAll")){
+    $("#qBlurAll").onclick = async () => {
+      const q2 = qById(QID);
+      if(!confirm(`Замылить бренд на фото всех товаров, которые ждут в очереди «${q2.name}» (${q2.waiting})?\n\nОригиналы сохраняются — любое фото можно вернуть в разделе «Замыливание бренда».`)) return;
+      const r = await act(() => post("/api/blur/add", {line: QID}));
+      if(r){ toast(r.count ? `🫥 Отправлено на замыливание: ${r.count}. Ход — в разделе «Замыливание бренда»` : "Все товары очереди уже замылены или в работе"); qBlurStat(); }
+    };
+    $("#qBlurAuto").onchange = async e => { await act(() => post(`/api/queue/${QID}/edit`, {blur_brand: e.target.checked}), e.target.checked ? "Новые товары этой очереди будут замыливаться сами" : "Автозамыливание выключено"); refresh(); };
+    qBlurStat();
+  }
   $$("[data-tab]", box).forEach(b => b.onclick = () => setTab(b.dataset.tab));
   $$("[data-tabgo]", box).forEach(b => b.onclick = () => setTab(b.dataset.tabgo));
   $("#tSitesT").onclick = () => { setOpen = true; drawSet(); };
@@ -95,7 +110,8 @@ function updateQueue(){
       ` · за этот запуск: ${A.count || 0}` + (A.lineName && A.lineName.includes(",") ? ` · вместе: ${A.lineName}` : "");
   }
   $("#qStatus").textContent = status;
-  $("#qHint").textContent = q.id === "site" ? "Загрузка на doninisklep.com идёт в самой программе, без браузера, одновременно с досками. Подключение — «⚙️ Настройки очереди»."
+  $("#qHint").textContent = q.id === "site" ? "Загрузка на doninisklep.com идёт в самой программе, без браузера, одновременно с досками. Подключение — «⚙️ Настройки очереди»." +
+      (q.also && q.also.length ? ` Сюда же загружаются товары из: ${q.also.join(", ")}.` : "")
     : !q.sites.length ? "⚠️ У этой очереди не выбраны сайты — нажмите «⚙️ Настройки очереди» и отметьте сайты."
     : "Пауза — текущий товар доделается, новые не начнутся. Стоп — вкладки закрываются сразу, невыставленное остаётся в очереди.";
   $("#tWait").textContent = q.waiting; $("#tToday").textContent = q.done_today;
@@ -258,7 +274,7 @@ function drawBulk(){
     ${lines.length ? `<select data-bs="line"><option value="">➡ В другую очередь…</option>${lines.map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("")}</select>` : ""}
     <button class="sm" data-b="brand_on">🏷 С брендом</button><button class="sm" data-b="brand_off">Без бренда</button>
     <button class="sm" data-b="ai_brand" title="ИИ посмотрит фото и поставит бренд (нужен ключ: Настройки → Бренд по фото)">🤖 Бренд по фото</button>
-    <button class="sm" data-b="qc">🧹 Проверить фото</button><button class="sm" data-b="texts_reset">↺ Текст по шаблону</button>
+    <button class="sm" data-b="blur" title="Размыть надписи с брендом на коробках, пакетах, бирках (раздел «Замыливание бренда»)">🫥 Замылить бренд</button>    <button class="sm" data-b="qc">🧹 Проверить фото</button><button class="sm" data-b="texts_reset">↺ Текст по шаблону</button>
     <select data-bs="recent"><option value="">☑ Добавить недавние…</option><option value="30">за 30 минут</option><option value="60">за 1 час</option><option value="180">за 3 часа</option><option value="1440">за сутки</option></select>
     <button class="sm danger" data-b="remove">🗑 Убрать</button><span class="spacer"></span><button class="sm ghost" data-b="clear">✕ Снять выбор</button></div>`;
 }
@@ -273,6 +289,7 @@ async function doBulk(action, value){
   const ids = [...SEL]; if(!ids.length) return;
   if(action === "clear"){ SEL.clear(); drawList(); return; }
   if(action === "ai_brand"){ toast(`🤖 Смотрю фото ${ids.length} товаров…`); const r = await act(() => post("/api/queue/ai_brand", {ids})); if(r){ r.ok === false ? toast(r.error, true) : toast(`🤖 Бренд найден: ${r.found}` + (r.miss ? `, не понял: ${r.miss}` : "")); } }
+  else if(action === "blur"){ const r = await act(() => post("/api/blur/add", {ids})); if(r) toast(`🫥 На замыливание: ${r.count} — смотрите раздел «Замыливание бренда»`); }
   else if(action === "qc"){ const r = await act(() => post("/api/queue/qc_recheck", {ids})); if(r) toast(`🧹 Проверяю фото: ${r.count} товаров`); }
   else {
     if(action === "remove" && !confirm(`Убрать из очереди выбранные товары (${ids.length})?\n\nПапки переносятся в «_удалено» — их можно вернуть.`)) return;
@@ -289,6 +306,7 @@ async function doBulk(action, value){
 async function queueAction(a){
   const q = qById(QID);
   if(a === "batch") return batchModal(q);
+  if(a === "sitephotos") return sitePhotoModal();
   if(a === "mgr") return openManager(q.template);
   if(a === "tplreset"){ const r = await act(() => post("/api/queue/texts_reset", {only: q.id === "site" ? "site" : "boards", line: q.id})); if(r) toast(r.reset ? `↺ Тексты по шаблону: ${r.reset} товаров` : "Все товары и так берут текст из шаблона"); }
   if(a === "sizes"){ toast("📏 Беру размеры с сайта…"); const r = await act(() => post("/api/queue/sizes_from_site", {ids: LIST.filter(p => !p.size).map(p => p.id)}));
@@ -330,7 +348,7 @@ function drawSet(){
   $("#qSetBtn").classList.toggle("primary", setOpen);
   if(!setOpen) return;
   const q = qById(QID);
-  const boardSites = Q.sites.filter(s => s.id !== "doninisklep");
+  const boardSites = Q.sites.filter(s => s.id !== "doninisklep" && (q.id === "insta") === s.id.startsWith("instagram"));
   box.innerHTML = `<div class="card"><div class="mh row" style="margin-bottom:10px"><h3 style="margin:0;flex:1">⚙️ Настройки очереди «${esc(q.name)}»</h3><button class="ghost" id="qsClose">✕</button></div>
     <div class="grid3">
       <label class="field">Название<input id="qsName" value="${esc(q.name)}"></label>
@@ -341,6 +359,16 @@ function drawSet(){
     </div>
     <div class="row small" style="margin-top:8px"><button class="sm" id="qsMgr">✏️ Поправить текст шаблона в Donini Manager</button><button class="sm" id="qsPrev">👁 Как выглядит текст</button><span class="muted">Папка: ${esc(folderOf(q))}</span></div>
     ${q.id === "site" ? `<div id="wooBox" style="margin-top:14px"></div>` : `
+    <div class="card inset" style="margin-top:14px;border-color:var(--accent)"><b>🌐 Мой сайт (doninisklep.com)</b>
+      <label class="check" style="margin-top:8px"><input type="checkbox" id="qsToSite" ${q.to_site ? "checked" : ""}> загружать товары этой очереди и на мой сайт — все, включая уже выставленные на доски</label>
+      <div class="row" style="margin-top:8px"><label class="field" style="flex:1;min-width:280px">Товар-образец для этой очереди: ссылка, ID или артикул (пусто — общий образец сайта)
+        <input id="qsWooTpl" value="${esc(q.woo_template || "")}" placeholder="https://doninisklep.com/produkt/…"></label><button id="qsWooChk" style="align-self:flex-end">Проверить образец</button></div>
+      <div id="qsWooInfo" class="small" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:8px"><span class="small muted">Цена на сайте:</span>
+        <label class="check small"><input type="radio" name="qsPrice" value="queue" ${q.woo_price_tpl ? "" : "checked"}> из очереди (цена товара или очереди)</label>
+        <label class="check small"><input type="radio" name="qsPrice" value="tpl" ${q.woo_price_tpl ? "checked" : ""}> как у образца</label></div>
+      <div class="small muted" style="margin-top:6px">Каждый товар станет копией образца (категория, описание, атрибуты), меняются фото, код, бренд и ${q.template === "phonecases" ? "модель" : "размер"}. Товар с тем же кодом второй раз не создаётся — обновляется.
+        Загрузка идёт, когда у очереди «Мой сайт» нажат ▶ Старт.</div></div>
     <div class="row" style="margin-top:14px"><b style="flex:1">На какие сайты выставлять</b><button class="sm" id="qsSitesPage">🧩 Все сайты и записи</button></div>
     <table id="qsSites" style="margin-top:6px"><tr><th style="width:36px"></th><th>Сайт</th><th>Запись (сценарий)</th><th>Бренд в названии</th><th></th></tr>
     ${boardSites.map(s => { const own = s.scenarios[q.id], gen = s.scenarios.default;
@@ -350,7 +378,8 @@ function drawSet(){
         <td><button class="chip btn ${s.title_brand ? "on" : ""}" data-qbrand="${s.id}" title="Для этого сайта во всех очередях">${s.title_brand ? "🏷 с брендом" : "без бренда"}</button></td>
         <td class="acts"><button data-qrec="${s.id}">● ${own ? "Перезаписать" : "Записать свою"}</button></td></tr>`; }).join("")}</table>
     <div class="small muted" style="margin-top:6px">Галочка — выставлять эту очередь на сайт. Добавили сайт — товары, уже выставленные на других сайтах, пойдут и на него (без дублей).
-      Бренд в названии — настройка сайта, действует для всех очередей; убрать бренд у одного товара — кнопка 🏷 в его строке.</div>`}
+      Бренд в названии — настройка сайта, действует для всех очередей; убрать бренд у одного товара — кнопка 🏷 в его строке.</div>
+`}
     <div class="row" style="margin-top:14px"><button class="primary" id="qsSave">Сохранить</button>
       <span class="spacer"></span>${q.group !== "main" || !["bags", "other", "sumki", "cases", "site"].includes(q.id) ? "" : ""}</div></div>`;
   $("#qsClose").onclick = () => { setOpen = false; drawSet(); };
@@ -363,7 +392,20 @@ function drawSet(){
   $("#qsSave").onclick = async () => {
     const body = {name: $("#qsName").value, template: $("#qsTpl").value, default_price: $("#qsPrice").value, default_size: $("#qsSize").value, group: $("#qsGroup").value};
     if($("#qsSites")) body.sites = $$("#qsSites input:checked").map(i => i.value);
-    if(await act(() => post(`/api/queue/${q.id}/edit`, body), "Сохранено")){ setOpen = false; await refresh(); drawSet(); listSig = ""; loadList(true); }
+    if($("#qsToSite")){ body.to_site = $("#qsToSite").checked; body.woo_template = $("#qsWooTpl").value.trim(); body.woo_price_tpl = ($("input[name=qsPrice]:checked") || {}).value === "tpl"; }
+    const goSite = body.to_site && !q.to_site;
+    if(await act(() => post(`/api/queue/${q.id}/edit`, body), "Сохранено")){
+      setOpen = false; await refresh(); drawSet(); listSig = ""; loadList(true);
+      const sq = qById("site");
+      if(goSite && sq && sq.run !== "run" && await choose("Загрузить на мой сайт?", `Товары «${q.name}» встанут в очередь на doninisklep.com. Запустить загрузку сейчас (▶ Старт у «Моего сайта»)?`, [["go", "▶ Запустить загрузку", "primary"], ["", "Позже"]]) === "go")
+        runQueue("run", "site");
+    }
+  };
+  const wc = $("#qsWooChk"); if(wc) wc.onclick = async () => {
+    const ref = $("#qsWooTpl").value.trim(); if(!ref) return toast("Вставьте ссылку на товар-образец", true);
+    $("#qsWooInfo").textContent = "проверяю…";
+    const r = await act(() => post("/api/woo/template_check", {ref}));
+    $("#qsWooInfo").innerHTML = r ? `<span class="ok">✅ Образец: <b>${esc(r.name)}</b></span> · артикул ${esc(r.sku || "—")} · цена ${esc(r.price || "—")}${r.categories.length ? " · " + esc(r.categories.join(", ")) : ""}` : `<span class="err">не найден</span>`;
   };
   if(q.id === "site") drawWoo();
 }
@@ -581,3 +623,82 @@ $("#newQBtn").onclick = () => {
     if(r){ ov.remove(); toast(`Очередь «${r.line.name}» создана`); META = await api("/api/meta").catch(() => META); await refresh(); go("q:" + r.line.id); }
   };
 };
+
+// ---------- проверка фото на своём сайте (только по кнопке и только то, что выбрали) ----------
+async function sitePhotoModal(){
+  const ov = modal(`<div class="mh"><h3>🧹 Проверка фото на сайте doninisklep.com</h3>${closeX}</div>
+    <div class="small muted">Находит битые, недокачанные, замыленные фото и повторы в товарах сайта — так же, как в очереди. Проверка идёт только по этой кнопке и только по тому, что вы выберете.
+      Убирать найденное — вы сами, кнопкой после просмотра. Файлы в медиатеке не удаляются, у товара всегда остаётся хотя бы одно фото.</div>
+    <div class="grid3">
+      <label class="field">Категория<select id="spCat"><option value="">— любая —</option></select></label>
+      <label class="field">Бренд<select id="spBrand"><option value="">— любой —</option></select></label>
+      <label class="field">Поиск (название, модель)<input id="spSearch" placeholder="например Gucci Marmont"></label>
+      <label class="field">Только добавленные с даты<input id="spAfter" type="date"></label>
+      <label class="field">Строгость<select id="spLevel"><option value="soft">только явно плохие</option><option value="normal" selected>обычная</option><option value="strict">строже</option></select></label>
+    </div>
+    <label class="field">Или конкретные товары: ссылки, ID или артикулы через запятую / с новой строки<textarea id="spRefs" rows="2" placeholder="https://doninisklep.com/produkt/… , 85120, 92112"></textarea></label>
+    <div class="row"><button class="primary" id="spGo">🔎 Проверить выбранное</button><label class="check small"><input type="checkbox" id="spAll"> весь сайт целиком</label>
+      <button class="danger hidden" id="spStop">■ Остановить</button><span class="spacer"></span><span id="spInfo" class="small muted"></span></div>
+    <div id="spProg"></div><div id="spRes"></div>`, "w2");
+  api("/api/woo/lists").then(r => { $("#spCat", ov).innerHTML += (r.categories || []).filter(c => c.count).sort((a, b) => b.count - a.count).map(c => `<option value="${c.id}">${esc(c.name)} (${c.count})</option>`).join(""); }).catch(() => {});
+  api("/api/woo/brands").then(r => { $("#spBrand", ov).innerHTML += (r.brands || []).filter(b => b.count).map(b => `<option value="${b.id}">${esc(b.name)} (${b.count})</option>`).join(""); }).catch(() => {});
+  let timer = null;
+  const what = () => [$("#spCat", ov).selectedOptions[0].value && $("#spCat", ov).selectedOptions[0].textContent, $("#spBrand", ov).value && $("#spBrand", ov).selectedOptions[0].textContent,
+    $("#spSearch", ov).value.trim() && `«${$("#spSearch", ov).value.trim()}»`, $("#spAfter", ov).value && `с ${$("#spAfter", ov).value}`, $("#spRefs", ov).value.trim() && "список товаров",
+    $("#spAll", ov).checked && "весь сайт"].filter(Boolean).join(" · ");
+  const drawRes = (res) => {
+    const prods = (res && res.products) || [];
+    if(!prods.length){ $("#spRes", ov).innerHTML = res && res.at ? `<div class="banner ok" style="margin-top:10px"><div class="t">✓ Плохих фото не найдено${res.what ? ` (${esc(res.what)})` : ""} — проверено ${res.checked} товаров, ${esc(res.at)}</div></div>` : ""; return; }
+    const isDup = (b) => /^повтор/.test(b.reason);
+    const nBad = prods.reduce((a, p) => a + p.bad.filter(b => !b.keep && !isDup(b)).length, 0), nDup = prods.reduce((a, p) => a + p.bad.filter(isDup).length, 0);
+    $("#spRes", ov).innerHTML = `<div class="row" style="margin:12px 0 6px"><b style="flex:1">Битых / мыльных: ${nBad} · повторов: ${nDup} <span class="small muted">· товаров: ${prods.length} · ${esc(res.what || "")} · ${esc(res.at)}</span></b>
+      ${nDup ? `<button class="sm" id="spDup">☑ Отметить и повторы</button>` : ""}<button class="primary" id="spFix">🧹 Убрать отмеченные с сайта</button></div>
+      ${nDup ? `<div class="small muted" style="margin-bottom:6px">Повтор — одно и то же фото в галерее дважды (часто главное фото специально повторяют в галерее). Повторы не отмечены — уберите их, только если они вам не нужны.</div>` : ""}
+      <table>${prods.map(p => `<tr data-pp="${p.id}"><td style="width:220px"><a href="${esc(p.link)}" target="_blank"><b>${esc(p.name)}</b></a><div class="small muted">${esc(p.sku || "")} · фото ${p.photos}</div></td>
+        <td><div class="row">${p.bad.map(b => `<label style="display:flex;flex-direction:column;align-items:center;gap:4px;width:110px;cursor:pointer" title="${esc(b.reason)}">
+          <img src="${esc(b.src)}" style="width:96px;height:96px;object-fit:cover;border-radius:8px;border:2px solid ${b.keep ? "var(--warn)" : "var(--err)"};background:#fff" loading="lazy">
+          <span class="small" style="text-align:center">${b.keep ? "" : `<input type="checkbox" data-img="${b.id}" ${isDup(b) ? "" : "checked"}> `}${esc(b.reason)}</span></label>`).join("")}</div>
+          ${p.bad.some(b => b.keep) ? `<div class="small warn">Все фото товара плохие — убрать нельзя (товар остался бы без фото). Замените фото на сайте вручную.</div>` : ""}</td></tr>`).join("")}</table>`;
+    const dd = $("#spDup", ov); if(dd) dd.onclick = () => $$("[data-img]", ov).forEach(c => { c.checked = true; });
+    const fx = $("#spFix", ov); if(fx) fx.onclick = async () => {
+      const items = $$("[data-pp]", ov).map(tr => ({id: +tr.dataset.pp, image_ids: $$("[data-img]:checked", tr).map(c => +c.dataset.img)})).filter(x => x.image_ids.length);
+      const cnt = items.reduce((a, x) => a + x.image_ids.length, 0);
+      if(!cnt) return toast("Ничего не отмечено", true);
+      if(!confirm(`Убрать ${cnt} фото из ${items.length} товаров на сайте?\n\nФото снимутся с товаров, файлы в медиатеке останутся.`)) return;
+      fx.disabled = true; fx.textContent = "Убираю…";
+      const r = await act(() => post("/api/woo/photo_fix", {items}));
+      if(r){ toast(`🧹 Убрано ${r.removed} фото из ${r.products} товаров` + (r.errors.length ? `, не получилось: ${r.errors.length}` : ""), !!r.errors.length); if(r.errors.length) console.warn(r.errors); }
+      poll();
+    };
+  };
+  const poll = async () => {
+    let st; try{ st = await api("/api/woo/photo_scan/status"); }catch(e){ return; }
+    if(!ov.isConnected) return;
+    $("#spStop", ov).classList.toggle("hidden", !st.running); $("#spGo", ov).disabled = st.running;
+    $("#spInfo", ov).textContent = st.running ? "" : (st.msg || "");
+    $("#spProg", ov).innerHTML = st.running ? `<div class="banner info" style="margin-top:10px"><div class="t"><b>Проверяю: ${st.done} из ${st.total || "?"} товаров</b> (фото проверено: ${st.checked_photos})${st.msg ? " — " + esc(st.msg) : ""}
+      <div class="pbar"><i style="width:${st.total ? Math.round(st.done / st.total * 100) : 3}%"></i></div></div></div>` : "";
+    if(!st.running) drawRes(st.result);
+    clearTimeout(timer); if(st.running) timer = setTimeout(poll, 1500);
+  };
+  $("#spGo", ov).onclick = async () => {
+    const body = {category: $("#spCat", ov).value, brand: $("#spBrand", ov).value, search: $("#spSearch", ov).value, after: $("#spAfter", ov).value,
+      refs: $("#spRefs", ov).value, level: $("#spLevel", ov).value, all: $("#spAll", ov).checked, what: what()};
+    if($("#spAll", ov).checked && !confirm("Проверить весь сайт целиком? Это может занять долго (скачивается каждое фото).")) return;
+    if(await act(() => post("/api/woo/photo_scan", body), "🔎 Проверка запущена")) setTimeout(poll, 800);
+  };
+  $("#spStop", ov).onclick = async () => { await post("/api/woo/photo_scan/stop"); poll(); };
+  poll();
+}
+
+// сколько товаров этой очереди сейчас замыливается
+async function qBlurStat(){
+  const el = $("#qBlurSt"); if(!el) return;
+  try{
+    const r = await api("/api/blur/list"); const q = qById(QID); if(!q) return;
+    const mine = r.rows.filter(x => x.line === q.name);
+    const w = mine.filter(x => ["wait", "work"].includes(x.status)).length, d = mine.filter(x => x.status === "done").length;
+    el.textContent = (r.paused ? "⏸ замыливание на паузе · " : "") + (w ? `⏳ замыливается: ${w}` : "") + (w && d ? " · " : "") + (d ? `✓ замылено: ${d}` : "");
+  }catch(e){}
+}
+setInterval(() => { if(page && page.startsWith("q:")) qBlurStat(); }, 5000);

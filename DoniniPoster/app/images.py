@@ -67,6 +67,9 @@ def prepare(product, max_side=1600, limit=None):
         if not dst.exists():
             try:
                 im = _open(src)
+                from . import photo_qc
+                if photo_qc.truncated(src):  # недокачанный файл: отрезаем серую полосу снизу/справа, если она небольшая
+                    im = photo_qc.crop_blank(im)
                 im = ImageOps.exif_transpose(im)
                 if im.mode not in ("RGB", "L"):
                     im = im.convert("RGB")
@@ -108,6 +111,9 @@ def thumbnail(src, size=160):
     if key not in _THUMBS:
         try:
             im = _open(src)
+            from . import photo_qc
+            if photo_qc.truncated(src):  # как в объявлении: серая полоса недокачки отрезана
+                im = photo_qc.crop_blank(im)
             im = ImageOps.exif_transpose(im)
             if im.mode not in ("RGB", "L"):
                 im = im.convert("RGB")

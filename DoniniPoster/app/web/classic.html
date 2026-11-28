@@ -1960,7 +1960,7 @@ const PAGE_KEYS = ["home", "site", "boards", "photos", "manager", "sites", "line
 function keysModal(){
   const names = {home:"Главная", site:"Мой сайт", boards:"Доски", photos:"Скачать фото", manager:"Donini Manager", sites:"Сайты и сценарии", lines:"Виды товара", help:"Инструкция", log:"Журнал", settings:"Настройки"};
   modal(`<h3>⌨ Горячие клавиши</h3><table class="keys">
-    <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> или <kbd>/</kbd></td><td>Поиск товара по коду или названию</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>Поиск товара по коду или названию</td></tr>
     ${PAGE_KEYS.map((p, i) => `<tr><td><kbd>Alt</kbd>+<kbd>${(i + 1) % 10}</kbd></td><td>${names[p]}</td></tr>`).join("")}
     <tr><td><kbd>Alt</kbd>+<kbd>A</kbd></td><td>Доски: ▶ выставлять подряд / ■ остановить</td></tr>
     <tr><td><kbd>Alt</kbd>+<kbd>W</kbd></td><td>Мой сайт: ▶ загружать / ■ остановить</td></tr>
@@ -1968,15 +1968,15 @@ function keysModal(){
     <tr><td><kbd>Alt</kbd>+<kbd>O</kbd></td><td>Открыть папку «Очередь»</td></tr>
     <tr><td><kbd>Alt</kbd>+<kbd>R</kbd></td><td>Обновить окно</td></tr>
     <tr><td><kbd>Esc</kbd></td><td>Закрыть окно / выйти из поля</td></tr>
-    <tr><td><kbd>?</kbd></td><td>Эта подсказка</td></tr></table>
+    </table>
     <div class="row"><button class="primary" data-m="close">Понятно</button></div>`, (a, c) => c());
 }
 $("#keysBtn").onclick = keysModal;
 document.addEventListener("keydown", async e => {
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
   if(e.key === "Escape"){ const m = $$(".modal-bg").pop(); if(m){ m.remove(); e.preventDefault(); } return; }
-  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" || (!typing && e.key === "/")){ e.preventDefault(); $("#gSearch").focus(); $("#gSearch").select(); return; }
-  if(!typing && e.key === "?"){ keysModal(); return; }
+  // поиск — только Ctrl+K (по кнопке, а не по букве: работает и на русской раскладке); одиночные «/» и «?» не перехватываем
+  if((e.ctrlKey || e.metaKey) && (e.code === "KeyK" || e.key.toLowerCase() === "k")){ e.preventDefault(); $("#gSearch").focus(); $("#gSearch").select(); return; }
   if(!e.altKey || e.ctrlKey) return;
   const k = e.code;
   const d = k.startsWith("Digit") ? Number(k.slice(5)) : null;

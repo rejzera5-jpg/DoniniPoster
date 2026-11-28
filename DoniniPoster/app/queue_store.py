@@ -77,6 +77,8 @@ def parse_info_file(folder):
                 pass
         elif k in ("код", "code") and v:
             out["code"] = v
+        elif k in ("шаблон", "template") and v:
+            out["template"] = v  # свой текст для этого товара (например, бижутерия: серьги/кольца)
     return out
 
 
@@ -300,6 +302,8 @@ def scan(cfg, state, log=print):
                 "sites": {sid: {"status": "pending"} for sid in line.get("sites", [])},
                 "status": "queued",
             }
+            if info.get("template"):
+                state["products"][pid]["template"] = info["template"]
             keep_photos(state["products"][pid])
             log(f"Новый товар {code}: «{d.name}», фото: {len(photos)}")
             changed = True
@@ -317,8 +321,25 @@ def scan(cfg, state, log=print):
         if restore_kept(p):
             changed = True
     if cfg_changed:
-        C.save_config(cfg)
+        _save_counters(cfg)
     return changed
+
+
+def _save_counters(cfg):
+    """Сохраняем только счётчики кодов (и новые очереди) поверх свежих настроек с диска.
+    Раньше сохранялся весь cfg, прочитанный в начале прохода, — и если за это время запустили/остановили
+    очередь или поменяли сайты, это затиралось старым (очередь сама вставала после 1 товара)."""
+    fresh = C.load_config()
+    fresh["code_counter"] = max(int(fresh.get("code_counter", 0) or 0), int(cfg.get("code_counter", 0) or 0))
+    by_id = {l["id"]: l for l in fresh.get("lines", [])}
+    for l in cfg.get("lines", []):
+        f = by_id.get(l["id"])
+        if f is None:
+            fresh.setdefault("lines", []).append(l)  # новая очередь (папку положили в «Очередь»)
+        else:
+            f["counter"] = max(int(f.get("counter", 0) or 0), int(l.get("counter", 0) or 0))
+    C.save_config(fresh)
+    cfg["lines"] = fresh["lines"]
 
 
 def sync_sites(cfg, state, log=print):
@@ -326,10 +347,34 @@ def sync_sites(cfg, state, log=print):
     lines = {l["id"]: l for l in cfg["lines"]}
     changed = False
     reopened = {}
+    # Новый сайт в линии — только для НОВЫХ товаров. Уже выставленные (архив) на него не идут,
+    # если в config.json не включено "reopen_archived_on_new_site": true.
+    reopen = bool(cfg.get("reopen_archived_on_new_site", False))
+    if not reopen and not state.get("_fix_reopen_v1"):
+        # разовая починка: товары, которые уже снова «открылись» на новый сайт, возвращаем в архив
+        state["_fix_reopen_v1"] = True
+        n, now = 0, datetime.now().isoformat(timespec="seconds")
+        for p in state["products"].values():
+            if p.get("status") == "archived":
+                continue
+            sts = p.get("sites") or {}
+            fresh = [sid for sid, st in sts.items() if st.get("status") == "pending" and len(st) == 1]
+            rest = [st for sid, st in sts.items() if sid not in fresh]
+            if fresh and rest and all(st.get("status") == "done" for st in rest):
+                for sid in fresh:
+                    del sts[sid]
+                p["status"] = "archived"
+                p["archived_at"] = max((str(st.get("at") or "") for st in rest), default="") or now
+                n += 1
+        changed = True
+        if n:
+            log(f"↩ {n} уже выставленных товаров убраны с нового сайта — новый сайт получает только новые товары")
     for p in state["products"].values():
         if p["line"] not in lines:
             continue
         want = lines[p["line"]].get("sites", [])
+        if p["status"] == "archived" and not (reopen or lines[p["line"]].get("reopen_archived")):
+            continue  # у очереди можно включить «reopen_archived» — тогда и уже выставленные пойдут на новый сайт
         if p["status"] == "archived":
             # в линию добавили НОВЫЙ сайт, а папка товара ещё лежит в очереди —
             # товар снова идёт в работу, но только на новый сайт (на старых он уже выставлен)

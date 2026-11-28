@@ -22,7 +22,9 @@
   <button class="nav" data-page="tpl"><span class="ic">🧾</span><span>Шаблоны Donini</span></button>
   <button class="nav" data-page="sites"><span class="ic">🧩</span><span>Сайты и сценарии</span><span class="n err hidden" id="nNoSc" title="сайты без записи"></span></button>
   <button class="nav" data-page="edits"><span class="ic">✏️</span><span>Исправить объявления</span><span class="n hidden" id="nEdits"></span></button>
-  <button class="nav" data-page="insta"><span class="ic">📸</span><span>Instagram</span><span class="n">скоро</span></button>
+  <button class="nav" data-page="blur"><span class="ic">🫥</span><span>Замыливание бренда</span><span class="n hidden" id="nBlur"></span></button>
+  <button class="nav" data-page="acc"><span class="ic">👤</span><span>Аккаунты</span><span class="n red hidden" id="nAcc" title="непрочитанные сообщения"></span></button>
+  <button class="nav" data-page="insta"><span class="ic">📸</span><span>Instagram</span><span class="n" id="nInsta"></span></button>
   <div class="cap">Программа</div>
   <button class="nav" data-page="log"><span class="ic">📜</span><span>Журнал</span><span class="n err hidden" id="nErr"></span></button>
   <button class="nav" data-page="settings"><span class="ic">⚙️</span><span>Настройки</span></button>
@@ -40,8 +42,10 @@
 <section class="page hidden" id="page-sites"></section>
 <section class="page hidden" id="page-tpl"></section>
 <section class="page hidden" id="page-insta"></section>
+<section class="page hidden" id="page-acc"></section>
 <section class="page hidden" id="page-add"></section>
 <section class="page hidden" id="page-edits"></section>
+<section class="page hidden" id="page-blur"></section>
 <section class="page hidden" id="page-log">
   <div class="row"><h1>Журнал</h1><span class="spacer"></span>
     <input id="logQ" placeholder="Поиск: код товара, сайт…" style="width:280px">
@@ -59,7 +63,10 @@
 <script src="/ui/sites.js"></script>
 <script src="/ui/templates.js"></script>
 <script src="/ui/home.js"></script>
+<script src="/ui/insta.js"></script>
 <script src="/ui/edits.js"></script>
+<script src="/ui/blur.js"></script>
+<script src="/ui/accounts.js"></script>
 <script>boot();</script>
 </body>
 </html>

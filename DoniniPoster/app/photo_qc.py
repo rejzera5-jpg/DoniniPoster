@@ -55,9 +55,27 @@ def _blank_tail(im):
     """Доля картинки снизу (или справа), залитая ровным серым — так выглядит недокачанное фото
     (JPEG дорисовывает недостающее серым 128). Смотрим в полном размере: у настоящего фона
     (белого, серого, чёрного) всегда есть «шум» камеры, у заливки — нет."""
+    return _blank_band(im)[0]
+
+
+CROP_MAX = 0.15  # недокачано не больше 15% снизу/справа — полосу отрезаем, фото оставляем
+
+
+def crop_blank(im):
+    """Отрезает серую полосу недокачки (если она небольшая). Возвращает исправленное фото или то же самое."""
+    frac, horizontal = _blank_band(im)
+    if not (0.02 <= frac <= CROP_MAX):
+        return im
+    w, h = im.size
+    keep = 1 - frac - 0.02  # с запасом: полоса меряется с шагом, тонкая серая кромка не должна остаться
+    return im.crop((0, 0, w, int(h * keep))) if horizontal else im.crop((0, 0, int(w * keep), h))
+
+
+def _blank_band(im):
+    """(доля серой полосы, снизу ли она) — снизу horizontal=True, справа — False."""
     rgb = im.convert("RGB")
     w, h = rgb.size
-    worst = 0.0
+    worst, worst_h = 0.0, True
     for horizontal in (True, False):
         n = h if horizontal else w
         step = max(1, n // 300)
@@ -71,11 +89,12 @@ def _blank_tail(im):
                 break
             run += 1
         total = (n + step - 1) // step
-        worst = max(worst, run / total)
-    return worst
+        if run / total > worst:
+            worst, worst_h = run / total, horizontal
+    return worst, worst_h
 
 
-QC_VER = 6
+QC_VER = 8
 
 
 def truncated(path):
@@ -97,6 +116,54 @@ def truncated(path):
     return False
 
 
+def lost_detail(path):
+    """Недокачанный прогрессивный JPEG, где не дошёл слой мелких деталей яркости — это и есть «мыло».
+    Такой JPEG приходит слоями: сначала грубая картинка, потом детали. Смотрим по меткам сканов внутри файла,
+    получен ли целиком скан яркости с высокими частотами (до 63). Если нет — фото размытое, даже если
+    крупные контуры выглядят резко (поэтому мерка чёткости такие фото пропускает)."""
+    try:
+        b = Path(path).read_bytes()
+    except OSError:
+        return False
+    if b[:2] != b"\xff\xd8":
+        return False
+    i, prog, luma, got = 2, False, None, False
+    while i + 4 <= len(b):
+        if b[i] != 0xFF:
+            i += 1
+            continue
+        m = b[i + 1]
+        if m == 0xFF:
+            i += 1
+            continue
+        if m in (0xD8, 0x01) or 0xD0 <= m <= 0xD7:
+            i += 2
+            continue
+        if m == 0xD9:
+            break
+        ln = int.from_bytes(b[i + 2:i + 4], "big")
+        if m == 0xC2:
+            prog = True
+            luma = b[i + 10] if i + 10 < len(b) else None  # первый компонент кадра — яркость
+        elif m in (0xC0, 0xC1):
+            return False  # обычный (не прогрессивный) JPEG — недокачка видна серой полосой, её ловит другая проверка
+        if m == 0xDA:
+            ns = b[i + 4]
+            comps = [b[i + 5 + 2 * k] for k in range(ns)]
+            p = i + 5 + 2 * ns
+            Ss, Se = b[p], b[p + 1]
+            j = i + 2 + ln
+            while j + 1 < len(b) and not (b[j] == 0xFF and b[j + 1] not in (0, *range(0xD0, 0xD8))):
+                j += 1
+            whole = j + 1 < len(b)  # после скана есть следующая метка — скан дошёл целиком
+            if whole and luma in comps and Ss <= 6 and Se == 63:
+                got = True
+            i = j
+            continue
+        i += 2 + ln
+    return prog and not got
+
+
 def check_one(path, level="normal"):
     """{ok, reason, sharp} для одного фото."""
     # Обрезанный файл (например, после неудачной оптимизации на сайте) ещё не значит плохое фото:
@@ -109,19 +176,18 @@ def check_one(path, level="normal"):
     try:
         if min(im.size) < MIN_SIDE:
             return {"ok": False, "reason": f"слишком маленькое ({im.size[0]}×{im.size[1]})", "sharp": 0}
-        if trunc and (im.info.get("progressive") or im.info.get("progression")):
-            try:
-                bpp = Path(path).stat().st_size * 8 / float(im.size[0] * im.size[1])
-            except (OSError, ZeroDivisionError):
-                bpp = 1
-            if bpp < TRUNC_BPP.get(level, 0.30):
-                kb = Path(path).stat().st_size // 1024
-                return {"ok": False, "reason": f"мыло — файл обрезан, сохранилось мало ({kb} КБ)", "sharp": 0, "trunc": True}
+        # Раньше обрезанный файл с малым весом сразу считался «мылом» — так убирались и нормальные фото
+        # (проверено на 589 таких фото: ~400 выглядят обычно). Теперь судим только по виду: серая полоса
+        # недокачки снизу и чёткость краёв (замыленные отсеет проверка чёткости в check_product).
         gray = im.convert("L")
         if ImageStat.Stat(gray).stddev[0] < 6:
             return {"ok": False, "reason": "пустое фото — картинки нет" + (" (файл обрезан)" if trunc else ""), "sharp": 0}
+        if trunc and lost_detail(path):
+            return {"ok": False, "reason": "мыло — файл недокачан, мелких деталей нет", "sharp": 0}
         tail = _blank_tail(im)
-        if tail >= 0.12:
+        # обрезанный файл: небольшую серую полосу недокачки фото подготовки отрежет (crop_blank) — такое фото оставляем;
+        # если не хватает большой части — фото убираем
+        if (trunc and tail > CROP_MAX) or (not trunc and tail >= 0.12):
             return {"ok": False, "reason": f"части фото нет (~{int(tail * 100)}% пустое)", "sharp": 0}
         return {"ok": True, "reason": "", "sharp": _sharpness(gray), "trunc": trunc}
     finally:
@@ -167,6 +233,8 @@ def check_product(paths, level="normal"):
 
 def pending(p, cfg):
     """Товар ещё ждёт проверки фото — на доски его пока не отдаём (максимум 10 минут)."""
+    if (p.get("blur") or {}).get("status") in ("wait", "work"):  # ждёт замыливания бренда — пока не выставляем
+        return True
     if (cfg.get("photo_qc") or "normal") == "off" or p.get("qc_done") or p.get("photos_locked"):
         return False
     from datetime import datetime

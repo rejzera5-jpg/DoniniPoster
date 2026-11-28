@@ -8,7 +8,7 @@ from pathlib import Path
 # каноническое название -> как его пишут поставщики (латиница и китайские названия)
 BRANDS = [
     ("Louis Vuitton", ["louis vuitton", "louis vuutton", "louis vuiton", "lv", "路易威登", "驴牌"]),
-    ("Gucci", ["gucci", "古奇", "古驰", "酷奇"]),
+    ("Gucci", ["gucci", "gucc", "古奇", "古驰", "酷奇"]),
     ("Dior", ["dior", "迪奥"]),
     ("Coach", ["coach", "蔻驰"]),
     ("Prada", ["prada", "普拉达"]),
@@ -42,6 +42,24 @@ BRANDS = [
     ("Alexander McQueen", ["alexander mcqueen", "mcqueen", "麦昆"]),
     ("Off-White", ["off-white", "off white"]),
     ("Supreme", ["supreme"]),
+    # ювелирные бренды (бижутерия)
+    ("Bvlgari", ["bvlgari", "bulgari", "宝格丽", "宝家", "serpenti", "b.zero1", "divas dream", "diva"]),
+    ("Cartier", ["cartier", "卡地亚", "卡家", "juste un clou", "clash"]),
+    ("Van Cleef & Arpels", ["van cleef & arpels", "van cleef", "vca", "梵克雅宝", "梵克", "梵家", "arpels", "alhambra", "四叶草", "五花", "luckyspring", "lucky spring", "flowerlace"]),
+    ("Tiffany", ["tiffany", "蒂芙尼", "t家"]),
+    ("Chaumet", ["chaumet", "尚美", "jeux de liens", "liens", "bee my love", "josephine", "蜂巢"]),
+    ("Fred", ["fred", "斐登"]),
+    ("Chopard", ["chopard", "萧邦", "肖邦", "happy hearts", "happy heart", "happy diamonds"]),
+    ("De Beers", ["de beers", "戴比尔斯"]),
+    ("Boucheron", ["boucheron", "宝诗龙"]),
+    ("Messika", ["messika"]),
+    ("Harry Winston", ["harry winston", "海瑞温斯顿", "hw"]),
+    ("APM Monaco", ["apm monaco", "apm"]),
+    ("Piaget", ["piaget", "伯爵"]),
+    ("Qeelin", ["qeelin", "麒麟"]),
+    ("Chrome Hearts", ["chrome hearts", "克罗心"]),
+    ("Swarovski", ["swarovski", "swarovsk", "swa infinity", "dellium", "iconic swan", "constella"]),
+    ("Vivienne Westwood", ["viviennewestwood", "vivienne westwood", "西太后"]),
 ]
 
 
@@ -54,11 +72,11 @@ SHORT = [
     ("Louis Vuitton", r"(?<![a-z])lv(?=[a-z]{2,})|(?<![a-z0-9])l\s?(?=[\u4e00-\u9fff])|l家"),
     ("Fendi", r"(?<![a-z0-9])f(?=[\u4e00-\u9fff《【])|大f(?![a-z])|f家"),
     ("Burberry", r"(?<![a-z])(?:bbr|bur)(?![a-z])|𝐁𝐁𝐫"),
-    ("Chanel", r"小香|(?<![a-z])cc(?![a-z])"),
+    ("Chanel", r"小香|香家|双c|(?<![\u4e00-\u9fff])香\s?(?=\d)|(?<![a-z])cc(?![a-z])|(?<![a-z])chane(?![a-z])|(?<![a-z])ch(?![a-z])"),
     ("Gucci", r"(?<![a-z0-9])g(?=[\u4e00-\u9fff])|g家"),
-    ("Dior", r"(?<![a-z0-9])d(?=[\u4e00-\u9fff])|d家|dio\*"),
+    ("Dior", r"(?<![a-z0-9])d(?=[\u4e00-\u9fff])|d家|dio\*|d[!*]or|(?<![a-z])cd(?![a-z])|(?<![a-z0-9])d\s(?=2\d(?!\d))"),
     ("Prada", r"p家"),
-    ("Hermes", r"h家"),
+    ("Hermes", r"h家|herm[e3][*!]|(?<![a-z])herme(?![a-z])|(?<![a-z])ic\s?h(?![a-z])|(?<![a-z])kelly(?![a-z])"),
 ]
 
 

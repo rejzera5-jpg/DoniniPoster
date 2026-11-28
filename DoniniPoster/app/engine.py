@@ -50,6 +50,15 @@ def shorten_title(title, mx, keep):
     t = t[:max(room, 0)].rstrip()
     return f"{t} {tail}".strip() if tail else t
 
+def _jw_kind(name):
+    """Бижутерия, скачанная до того, как товару стал записываться вид: вид — по началу названия папки."""
+    n = str(name or "")
+    for pref, k in (("Серьги", "jewelry_earrings"), ("Кольцо", "jewelry_rings"), ("Подвеска", "jewelry_necklaces"), ("Браслет", "jewelry_bracelets")):
+        if n.startswith(pref):
+            return k
+    return ""
+
+
 class Engine:
     def __init__(self):
         self.cfg = C.load_config()
@@ -173,7 +182,10 @@ class Engine:
         price, cur = conv if conv else ("", "")
         return {"code": product["code"], "title": title, "body": body, "price": price, "currency": cur,
                 "size": product.get("size", ""), "photos": photos, "lang": lang, "name": product["name"],
-                "brand": brand}
+                "brand": brand,
+                # свой товар-образец на сайте для вида товара внутри очереди (бижутерия: серьги/кольца/подвески/браслеты)
+                "woo_template": (line.get("woo_templates") or {}).get(product.get("template") or _jw_kind(product.get("name"))) or line.get("woo_template", ""),
+                "woo_price_tpl": bool(line.get("woo_price_tpl")), "woo_keep_desc": bool(line.get("woo_keep_desc"))}
 
     def sample_ad(self, site, line_id):
         line = self.line(line_id) or self.cfg["lines"][0]
@@ -196,6 +208,10 @@ class Engine:
             if p["status"] == "archived":
                 continue
             s = p["sites"].get(site["id"])
+            if s and s["status"] == "pending" and site.get("independent"):
+                ln = self.line(p.get("line"))
+                if ln and C.line_run(ln) != "run":
+                    continue  # свой сайт: берём товары только из запущенных очередей
             if s and s["status"] == "pending" and (site.get("type") == "plugin" or self.scenario_for(site, p["line"])):
                 from . import photo_qc
                 if photo_qc.pending(p, self.cfg) or (p.get("qc_allbad") and (self.cfg.get("photo_qc") or "normal") != "off"):
@@ -257,7 +273,7 @@ class Engine:
             # паузу считаем по ТЕКУЩИМ настройкам сайта — если вы её поменяли, она сразу учитывается
             last, frac = self.last_post.get(site_id, (0, 0))
             base = float(site.get("min_interval_min") or 0) * 60
-            delay = max(5 if own else 20, base + frac * base * float(site.get("jitter_pct") or 0) / 100)
+            delay = max(1 if own else 20, base + frac * base * float(site.get("jitter_pct") or 0) / 100)
             wait = last + delay - datetime.now().timestamp() if last else 0
             if wait > 0:
                 self.site_status[site_id] = f"пауза {int(wait // 60)} мин {int(wait % 60)} с"
@@ -277,6 +293,7 @@ class Engine:
             try:
                 url = await self.post_one(site, product)
                 st.update(status="done", url=url, at=datetime.now().isoformat(timespec="seconds"), error=None)
+                self._stamp_account(st, product, site_id)
                 self.inc_today(site_id)
                 if own:
                     left = sum(1 for q in self.state["products"].values() if q.get("status") != "archived"
@@ -304,6 +321,16 @@ class Engine:
                 self.save()
             self.last_post[site_id] = (datetime.now().timestamp(), random.uniform(-1, 1))
 
+    def _stamp_account(self, st, product, site_id):
+        """Запомнить, с какого аккаунта выставлено (аккаунт, закреплённый за очередью во вкладке «Аккаунты»)."""
+        try:
+            from . import accounts
+            acc = accounts.account_for(product.get("line"), site_id)
+            if acc:
+                st["account"] = acc
+        except Exception:
+            pass
+
     # ---------- полуавтомат (помощник в обычном браузере) ----------
     def manual_next(self, site_id, skip_ids=()):
         site = C.get_site(site_id)
@@ -328,6 +355,7 @@ class Engine:
             self.log(f"✏️ {site['name'] if site else site_id}: {p['code']} — название исправлено")
             return True
         st.update(status="done", url=url, at=datetime.now().isoformat(timespec="seconds"), error=None)
+        self._stamp_account(st, p, site_id)
         self.inc_today(site_id)
         self.save()
         site = C.get_site(site_id)

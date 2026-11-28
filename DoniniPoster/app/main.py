@@ -592,7 +592,16 @@ async def amain(open_ui=True, autostart=False):
     engine.version = APP_VERSION
     port = int(engine.cfg.get("port", 8765))
     app = create_app(engine)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", access_log=False))
+    # вкладка «Аккаунты» и мобильная версия — отдельный модуль, подключается здесь (server.py не трогаем)
+    try:
+        from . import accounts_api
+        if not any(getattr(r, "path", "") == "/api/accounts" for r in app.routes):
+            accounts_api.register(app, engine)
+    except Exception as e:
+        engine.log(f"⚠️ Аккаунты не подключились: {e}")
+    # «Аккаунты на телефоне» включены — слушаем домашнюю сеть; чужим устройствам доступна только вкладка аккаунтов по ключу
+    engine._lan_listen = bool(engine.cfg.get("phone_access"))
+    server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0" if engine._lan_listen else "127.0.0.1", port=port, log_level="warning", access_log=False))
     server.install_signal_handlers = lambda: None
 
     tasks = [asyncio.create_task(server.serve()), asyncio.create_task(engine.run())]
@@ -649,6 +658,8 @@ async def amain(open_ui=True, autostart=False):
     threading.Thread(target=_update_loop, daemon=True, name="updates").start()
     from . import photo_qc
     threading.Thread(target=photo_qc.loop, args=(engine,), daemon=True, name="photo_qc").start()
+    from . import brand_blur
+    threading.Thread(target=brand_blur.loop, args=(engine,), daemon=True, name="brand_blur").start()
     engine.set_autostart = set_autostart
     engine.autostart_state = autostart_state
     if engine.cfg.get("autostart", True) and not engine.cfg.get("_autostart_set"):

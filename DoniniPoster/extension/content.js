@@ -423,8 +423,65 @@
     return deepest.find((e) => !f.box.contains(e)) ||
       deepest.find((e) => e.closest('[role="option"], [role="listbox"], li, ul') && !f.control.contains(e)) || null;
   }
+  // Кнопки-переключатели под подписью поля (OLX: «Płeć *» → [Męska] [Damska]). Ищем подпись, рядом — кнопку
+  // с нужным текстом и жмём, если она ещё не выбрана. optional — если поля нет (другая категория), пропускаем.
+  async function pickButton(st) {
+    const fields = [].concat(st.field || []).map((x) => normLabel(x));
+    const options = [].concat(st.option || []).map((x) => normLabel(x));
+    const own = (el) => normLabel([...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(" ").replace(/\*/g, ""));
+    const exact = (el) => normLabel((el.innerText || el.textContent || "").replace(/\*/g, ""));
+    const end = Date.now() + (st.quick ? 1500 : st.optional ? 6000 : 20000);
+    while (Date.now() < end && !unloading) {
+      // сначала — по точному адресу кнопки (OLX: data-cy="parameters.type_woman"), если он задан
+      for (const sel of [].concat(st.selectors || [])) {
+        let el = null;
+        try { el = [...document.querySelectorAll(sel)].find(visible); } catch (e) {}
+        if (!el) continue;
+        const on = el.getAttribute("aria-pressed") === "true" || /_active$/.test(el.getAttribute("data-testid") || "") || /(^|[-_\s])(active|selected|checked)/i.test(el.className || "");
+        if (!on) { bringIntoView(el); await sleep(300); clickEl(el); await sleep(700); }
+        return true;
+      }
+      const labels = [...document.querySelectorAll("label,span,p,div,legend,h3,h4,h5,h6")].filter((el) => visible(el) && fields.includes(own(el) || exact(el)) && (el.innerText || "").length < 40);
+      for (const lab of labels) {
+        let box = lab;
+        for (let up = 0; up < 5 && box; up++, box = box.parentElement) {
+          const cand = [...box.querySelectorAll("button,[role=button],[role=radio],label,a,div,span")]
+            .filter((el) => visible(el) && options.includes(exact(el)) && el.querySelectorAll("button,[role=button]").length === 0);
+          if (!cand.length) continue;
+          // самый «внешний» кликабельный элемент с этим текстом
+          let el = cand.find((c) => /^(BUTTON|LABEL|A)$/.test(c.tagName) || /button|radio/.test(c.getAttribute("role") || "")) || cand[0];
+          const on = el.getAttribute("aria-pressed") === "true" || el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-selected") === "true" || /(^|[-_\s])(active|selected|checked)/i.test(el.className || "");
+          if (!on) { bringIntoView(el); await sleep(300); clickEl(el); await sleep(700); }
+          return true;
+        }
+      }
+      await sleep(500);
+    }
+    if (st.optional) return false;
+    throw new Error(`не найдено поле «${[].concat(st.field).join(" / ")}» с кнопкой «${[].concat(st.option).join(" / ")}»`);
+  }
+
   async function pickInList(st) {
-    const field = st.field, option = st.option;
+    // поле и пункт можно задать списком вариантов: field: ["Płeć", "Dla kogo"], option: ["Damski", "Damskie"];
+    // optional: true — если такого поля/пункта на странице нет (другая категория), шаг просто пропускается
+    const fields = [].concat(st.field || []), options = [].concat(st.option || []);
+    if (fields.length > 1 || options.length > 1 || st.optional) {
+      let fld = null, f0 = null;
+      const end0 = Date.now() + (st.optional ? 5000 : 20000);
+      while (!f0 && Date.now() < end0 && !unloading) {
+        for (const x of fields) { f0 = findFieldByLabel(x); if (f0) { fld = x; break; } }
+        if (!f0) await sleep(500);
+      }
+      if (!f0) { if (st.optional) return false; throw new Error(`не найдено поле «${fields.join(" / ")}»`); }
+      for (const o of options) if (fieldShows(f0, o)) return true;
+      let lastErr = null;
+      for (const o of options) {
+        try { return await pickInList({ ...st, field: fld, option: o, optional: false, _one: true }); } catch (e) { lastErr = e; }
+      }
+      if (st.optional) return false;
+      throw lastErr || new Error(`не удалось выбрать «${options.join(" / ")}»`);
+    }
+    const field = fields[0], option = options[0];
     let f = null;
     const end = Date.now() + 20000;
     while (!f && Date.now() < end && !unloading) { f = findFieldByLabel(field); if (!f) await sleep(500); }
@@ -790,7 +847,11 @@
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (msg.type === "publishCheck") {
       if (window !== window.top) return; // отвечает только сама страница
-      reply({ errors: visibleFormErrors().slice(0, 3) });
+      // страница-ошибка сайта после «Опубликовать» (объявление НЕ создано)
+      const FAIL_RE = /no hemos podido crear el anuncio|algo no ha salido bien|nie uda[łl]o si[ęe] (doda|opublik)|hiba t[öo]rt[ée]nt|nepoda[řr]ilo se|something went wrong|ein fehler ist aufgetreten|er is iets misgegaan/i;
+      const txt = (document.body && document.body.innerText || "").slice(0, 5000);
+      const fm = txt.match(FAIL_RE);
+      reply({ errors: visibleFormErrors().slice(0, 3), failPage: fm ? fm[0] : "" });
       return;
     }
     if (msg.type === "focusInfo") {
@@ -986,7 +1047,7 @@
   const isTreeStep = (s) => !!s && s.action === "check" && s.value !== false &&
     /name="/.test((s.selectors || [])[0] || "") && (s.alt || []).some((a) => /li:nth-of-type\(\d+\)/.test(a));
   const frontTried = new Map();
-  const NEEDS_VISIBLE = /(^|\.)(olx\.(pl|pt|ro|bg|ua|kz|uz)|njuskalo\.hr)$/;
+  const NEEDS_VISIBLE = /(^|\.)(olx\.(pl|pt|ro|bg|ua|kz|uz)|njuskalo\.hr|vatera\.hu|milanuncios\.com)$/;
   let warnedHidden = false;
   // окно перекрыто другими окнами, и браузер запущен без фонового режима: вкладка уже активна, но страница
   // всё равно «не видна». Второй раз 8 сек не ждём — это ничего не даст, только тормозит.
@@ -1023,7 +1084,8 @@
     };
     for (let i = job.idx; i < steps.length; i++) {
       if (unloading) return;
-      const st = steps[i];
+      // {code}/{title}… в селекторах и подписи: для правки ищем кнопку именно этого объявления (Milanuncios: «Más opciones de: … 85987»)
+      const st = (job.ad && JSON.stringify(steps[i].selectors || []).includes("{")) ? { ...steps[i], label: render(steps[i].label, job.ad), selectors: (steps[i].selectors || []).map((x) => render(x, job.ad)) } : steps[i];
       timeStep(); tStep = Date.now(); tPrev = i;
       status(`Шаг ${i + 1} из ${steps.length}: ${st.label || st.action}`);
       // OLX и Njuškalo выпадающие списки/категории рисуют только во вкладке «на экране».
@@ -1108,10 +1170,23 @@
           await bg({ type: "setIdx", idx: i + 1 });
           continue;
         }
+        if (st.action === "pickButton") {
+          status(`Шаг ${i + 1}: ${[].concat(st.field).join(" / ")} → ${[].concat(st.option).join(" / ")}`);
+          const ok = await pickButton(st);
+          if (!ok) status(`Шаг ${i + 1}: поля «${[].concat(st.field).join(" / ")}» здесь нет — пропускаю`);
+          await bg({ type: "setIdx", idx: i + 1 });
+          await sleep(rnd(300, 600));
+          continue;
+        }
         if (st.optional) {
           // необязательный шаг (например, окно «продолжить старый черновик?») — если его нет, просто идём дальше
           const el = await locate(st, st.timeout || 4000);
-          if (el) { clickEl(el); await sleep(rnd(900, 1400)); }
+          if (el) {
+            // кнопка есть, но ещё неактивна (например «Continuar», пока грузятся фото) — ждём, пока сайт её включит
+            const t = Date.now() + 20000;
+            while ((el.disabled || el.getAttribute("aria-disabled") === "true") && Date.now() < t && !unloading) await sleep(400);
+            clickEl(el); await sleep(rnd(900, 1400));
+          }
           await bg({ type: "setIdx", idx: i + 1 });
           continue;
         }
@@ -1124,8 +1199,9 @@
           continue;
         }
         if (st.action === "pick") {
-          status(`Шаг ${i + 1}: ${st.field} → ${st.option}`);
-          await pickInList(st);
+          status(`Шаг ${i + 1}: ${[].concat(st.field).join(" / ")} → ${[].concat(st.option).join(" / ")}`);
+          const picked = await pickInList(st);
+          if (picked === false) status(`Шаг ${i + 1}: поля «${[].concat(st.field).join(" / ")}» здесь нет — пропускаю`);
           await bg({ type: "setIdx", idx: i + 1 });
           await sleep(rnd(300, 600));
           continue;
@@ -1236,6 +1312,16 @@
           status(`Шаг ${i + 1}: ищу «${st.label || ""}» в списке…`);
           el = await scrollSearch(st);
         }
+        if (!el && st.pageScroll) {
+          // длинный список, который подгружается при прокрутке страницы (Milanuncios «Mis anuncios»)
+          status(`Шаг ${i + 1}: листаю страницу, ищу «${st.label || ""}»…`);
+          for (let k = 0; k < (st.pageScroll | 0 || 60) && !el && !unloading; k++) {
+            window.scrollTo(0, document.documentElement.scrollHeight);
+            await sleep(1200);
+            el = await locate(st, 800);
+          }
+          if (el) { try { el.scrollIntoView({ block: "center" }); } catch (e) {} await sleep(400); }
+        }
         if (!el && i > 0 && steps[i - 1].action === "click") {
           const prev = await locate(steps[i - 1], 3000);
           if (prev) {
@@ -1270,7 +1356,29 @@
         if (!el) {
           // что видно на странице — чтобы по уведомлению было понятно, почему сайт не пошёл дальше
           const errs = visibleFormErrors().slice(0, 2).map((t) => t.slice(0, 80));
-          throw new Error(`не найден элемент «${st.label || (st.selectors || [])[0] || st.action}»` +
+          const where = (location.hostname + location.pathname).toLowerCase();
+          const pageText = (document.body && document.body.innerText || "").slice(0, 4000);
+          const login = /prijav|login|signin|sign-in|logowan|anmeld|bejelentkez|prihlas|autentific|iniciar-sesion/.test(where) ||
+            (/(lozink|password|hasło|haslo|jelszó|heslo|parol)/i.test(pageText) && document.querySelector('input[type="password"]'));
+          const bot = /perfdrive|shieldsquare|captcha|challenge/.test(where) || /captcha|nisi robot|not a robot|nie jestem robotem/i.test(pageText.slice(0, 1500));
+          // лимит бесплатных объявлений / платное размещение (Milanuncios, OLX и др.) — вместо формы сайт предлагает оплату
+          const limit = /l[ií]mite de anuncios|has alcanzado|alcanzado el l[ií]mite|anuncios gratuitos|limit og[lł]osze|wyczerpa|limita de anun|hirdetési limit|límite/i.test(pageText);
+          const why = login ? " — похоже, вы вышли из аккаунта: войдите на сайте в браузере" :
+            bot ? " — сайт показал проверку «вы не робот» (капча): решите её в браузере" :
+            limit ? " — похоже, на сайте закончился лимит бесплатных объявлений (сайт предлагает платное размещение)" : "";
+          // что сейчас на странице: заголовок и окно поверх формы — чтобы по журналу было видно, почему шаг не нашёлся
+          const heads = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], h1, h2, h3')]
+            .filter((e) => !isPanel(e) && e.offsetParent !== null).map((e) => cleanText(e.innerText || "").slice(0, 90)).filter(Boolean).slice(0, 3);
+          if (heads.length) errs.push("видно: " + heads.join(" | "));
+          // снимок страницы для разбора (кнопки, поля, пункты списков) — сохраняется в программе, data\diag
+          try {
+            const items = qsaDeep('button, a, [role="button"], [role="option"], [role="radio"], li, label, input, textarea, select, h1, h2, h3')
+              .filter((x) => !isPanel(x) && visible(x)).slice(0, 400).map((x) => ({ tag: x.tagName.toLowerCase(), id: x.id || "", name: x.getAttribute("name") || "",
+                type: x.getAttribute("type") || "", role: x.getAttribute("role") || "", aria: x.getAttribute("aria-label") || "", ph: x.getAttribute("placeholder") || "",
+                cls: String(x.className && (x.className.baseVal ?? x.className) || "").slice(0, 80), text: cleanText(x.innerText || x.value || "").slice(0, 80) }));
+            bg({ type: "diag", site: job.site && job.site.id, step: i + 1, label: st.label || "", url: location.href, items });
+          } catch (e3) {}
+          throw new Error(`не найден элемент «${st.label || (st.selectors || [])[0] || st.action}»` + why +
             (errs.length ? ` — на странице: ${errs.join("; ")}` : ` (страница: ${location.pathname.slice(0, 40)})`));
         }
         if (st.action === "publish") {
@@ -1278,6 +1386,11 @@
             await recheckBoxes(steps, i);
             await sleep(1500);
             await recheckBoxes(steps, i);
+            // кнопки «Płeć → Damska» и т.п.: OLX после фото сам перезаполняет параметры и может сбросить выбор —
+            // перед публикацией проверяем ещё раз и выбираем снова, если сброшено
+            for (const ps of steps.slice(0, i).filter((x) => x.action === "pickButton")) {
+              try { await pickButton({ ...ps, optional: true, quick: true }); } catch (e) {}
+            }
           }
           waitPublish(el, i);
           return;
@@ -1343,7 +1456,14 @@
           continue;
         }
         if (st.action === "fill") {
-          const val = render(st.value, job.ad);
+          let val = render(st.value, job.ad);
+          // исправление «убрать слово» (например, бренд Hermes): берём то, что уже написано в поле, и вырезаем только это слово
+          if (job.ad.remove && /\{title\}/.test(st.value || "") && "value" in el && String(el.value || "").trim()) {
+            const pat = Array.from(String(job.ad.remove)).map((ch) => /[eèéêë]/i.test(ch) ? "[eèéêëEÈÉÊË]" : ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("");
+            val = String(el.value).replace(new RegExp("(^|[^\\p{L}\\d])" + pat + "(?=$|[^\\p{L}\\d])", "giu"), "$1").replace(/\s+,/g, ",").replace(/\s{2,}/g, " ").replace(/^[\s,-]+|[\s,-]+$/g, "");
+            if (val === String(el.value).trim()) status(`Шаг ${i + 1}: «${job.ad.remove}» в названии нет — оставляю как есть`);
+            try { el.focus(); el.select(); } catch (e) {}
+          }
           // поле ещё выключено (vendora.gr: цена включается только после выбора категории) — ждём
           if (el.disabled || el.readOnly) {
             status(`Шаг ${i + 1}: жду, пока поле «${st.label || ""}» станет доступным…`);
@@ -1415,7 +1535,7 @@
             if (job.autoRetries <= 1) decision = "retry";
             else {
               bg({ type: "stepError", soft: true, text: `товар ${job.code}: не получилось и со второй попытки — сайт пропущен` });
-              await bg({ type: "skipSite", keep: true });
+              await bg({ type: "skipSite", keep: true, error: `шаг ${i + 1}: ${e.message}` });
               status("🤖 Сайт пропущен из-за ошибки — товар остался в очереди для этого сайта.", true);
               return;
             }
@@ -1525,6 +1645,19 @@
       status("🤖 Нажал «Опубликовать». Жду, пока сайт откроет следующую страницу…");
       clickEl(el);
       watchPublishResult(el);
+      // сайт не принял: «Wybierz jedną z opcji» у кнопок-переключателей (Płeć) — выбираем ещё раз и публикуем снова
+      const pbs = ((job && job.steps) || []).filter((x) => x.action === "pickButton");
+      for (let r = 0; r < 2 && pbs.length && !unloading; r++) {
+        await sleep(3500);
+        if (unloading || !el.isConnected || !visible(el)) return;
+        const errs = visibleFormErrors();
+        if (!errs.length) return;
+        status(`⚠️ Сайт не принял: «${errs[0].slice(0, 60)}». Выбираю ещё раз и публикую снова…`);
+        for (const ps of pbs) { try { await pickButton({ ...ps, optional: true }); } catch (e) {} }
+        await sleep(1000);
+        if (unloading || !el.isConnected) return;
+        clickEl(el);
+      }
     })();
   }
 
@@ -1681,7 +1814,7 @@
     if (IS_TOP && h.job) {
       job = h.job;
       if (["done", "skipped"].includes(job.status)) { showJobDone(job); return; }
-      if (job.status === "published_wait") { jobPanel(); status("Ждём подтверждения публикации…"); return; }
+      if (job.status === "published_wait" || job.status === "published_check") { jobPanel(); status("Ждём подтверждения публикации…"); return; }
       await sleep(rnd(800, 1500)); // даём странице дорисоваться
       runJob();
     }
@@ -1712,7 +1845,11 @@
       if (r && r.ok) last = sig; // программа не ответила — попробуем ещё раз позже
     };
     if (!read()) return; // это не Donini Manager
-    tick();
+    // Manager внутри программы (127.0.0.1) сохраняет сам — второй раз не шлём.
+    if (/^(127\.0\.0\.1|localhost)$/.test(location.hostname)) return;
+    // При открытии НЕ отправляем: в этом браузере может лежать старая копия правок, и она затёрла бы свежие
+    // (так в программу дважды вернулось «Torba Plecak…»). Шлём только то, что поменяли, пока страница открыта.
+    { const d0 = read(); last = d0.ct + "|" + d0.ov; }
     setInterval(tick, 4000);
     addEventListener("storage", () => tick());
   })();
@@ -1743,8 +1880,11 @@
   // ================= 微商相册 (szwego.com): ТОВАР В ОЧЕРЕДЬ ОДНОЙ КНОПКОЙ =================
   // Наводите мышь на фото товара — появляется кнопка «⬇ В очередь». Нажали — программа скачивает все фото
   // этого товара в «Очередь\<вид товара>\<модель> <размер>», размер из описания («尺寸35*30») подставится сам.
-  if (IS_TOP && /(^|\.)szwego\.com$/.test(location.hostname)) (function szwego() {
+  // тот же 微商相册 бывает и на своём домене поставщика (магазин «…wgstores.com/weshop/store/A…»)
+  if (IS_TOP && /(^|\.)(szwego\.com|wgstores\.com)$/.test(location.hostname)) (function szwego() {
     const shopId = () => {
+      const w = location.pathname.match(/\/weshop\/store\/([^/?#]+)/);
+      if (w) return w[1];
       const m = location.hash.match(/(?:shop_detail|theme_detail)\/([^/?#]+)/);
       if (m) return m[1];
       const q = new URLSearchParams(location.search);
@@ -1809,6 +1949,7 @@
         const imgs = imgsOf(it);
         for (const a of extra.reverse()) for (const u of imgsOf(a)) if (!imgs.includes(u)) imgs.push(u);
         return { id: it.goods_id || it.parent_goods_id || keyOf(imgs[0]), title: it.title || "", imgs: imgs.slice(0, 30), extra: extra.length,
+                 price: it.itemPrice || it.itemNamePrice || "",
                  keys: [it, ...extra].flatMap((x) => imgsOf(x).map(keyOf)) };
       };
     }
@@ -1833,6 +1974,8 @@
       <div class="r">Один товар: наведите на любое его фото → «Товар в очередь» — скачаются ВСЕ фото поста.</div>
       <div class="r"><span id="tagLbl">Целиком раздел:</span> <select id="tag" style="max-width:170px"><option value="">весь альбом</option></select><br>
         Только со словами: <input id="words" placeholder="например 手机壳, iphone" style="width:150px;background:#2b221b;color:#f1e9dd;border:1px solid #5a4a3c;border-radius:6px;padding:2px 4px"><br>
+        За раз товаров: <input id="limit" type="number" min="0" placeholder="все" style="width:60px;background:#2b221b;color:#f1e9dd;border:1px solid #5a4a3c;border-radius:6px;padding:2px 4px">
+        <span id="pos" style="font-size:12px;color:#e6c9a8"></span> <a id="restart" href="#" style="color:#e6c9a8;font-size:12px;display:none">с начала</a><br>
         <button id="all">⬇ Всё сразу в очередь</button> <button id="stopAll" class="s" style="display:none">Стоп</button></div>
       <div class="m" id="msg"></div></div>`;
     const $ = (id) => root.getElementById(id);
@@ -1848,6 +1991,17 @@
     $("line").onchange = () => LS("line", $("line").value);
     $("words").value = LS("words") || "";
     $("words").oninput = () => LS("words", $("words").value);
+    $("limit").value = LS("limit") == null ? "300" : LS("limit");
+    $("limit").oninput = () => LS("limit", $("limit").value);
+    // где остановились в разделе (для «по 300»): запоминается для альбома + раздела + вида товара
+    const posKey = (tag) => "pos|" + (shopId() || "") + "|" + (tag != null ? tag : $("tag").value) + "|" + $("line").value;
+    const showPos = () => {
+      const has = !isFeed() && Number(LS(posKey()) || 0) > 0;
+      $("pos").textContent = has ? `продолжу с места остановки (уже ${LS(posKey() + "|n") || 0})` : "";
+      $("restart").style.display = has ? "" : "none";
+    };
+    $("restart").onclick = (e) => { e.preventDefault(); LS(posKey(), ""); LS(posKey() + "|n", "0"); showPos(); say("Следующее скачивание начнётся с самых новых товаров."); };
+    setInterval(showPos, 1500);
     $("tag").onchange = () => { if (isFeed()) LS("feedShop", $("tag").value); };
     const showHost = () => { if (!document.getElementById(host.id)) document.documentElement.appendChild(host); };
     showHost(); loadLines();
@@ -1922,37 +2076,54 @@
       const onlyNew = opt.only_new !== false;
       const tag = opt.tag != null ? String(opt.tag) : $("tag").value;
       const tagName = opt.tagName || ($("tag").selectedOptions[0] ? $("tag").selectedOptions[0].textContent : "") || "весь альбом";
-      let ts = -1, done = 0, skipped = 0, noSize = 0, errors = 0, seenIds = new Set();
+      const limit = Math.max(0, Number(opt.limit != null ? opt.limit : $("limit").value) || 0);
+      const pk = posKey(tag), resume = !isFeed() && !opt.from_start && Number(LS(pk) || 0) > 0;
+      let ts = resume ? Number(LS(pk)) : -1, pageTs = ts, hitLimit = false, ended = false;
+      let done = 0, skipped = 0, noSize = 0, errors = 0, noPrice = 0, dups = 0, cnAll = 0, badBrand = 0, jwOther = 0, seenIds = new Set();
       say(`Скачиваю «${tagName}»… (можно остановить кнопкой «Стоп»)`);
       const words = String(opt.words != null ? opt.words : $("words").value || "").split(/[,，;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean);
       const merge = makeMerger();
       let filtered = 0;
       try {
-        for (let pages = 0; pages < 500 && !allStop; pages++) {
+        if (resume) say(`Продолжаю «${tagName}» с места остановки…`);
+        for (let pages = 0; pages < 500 && !allStop && !hitLimit; pages++) {
+          pageTs = ts;
           const { items, raw, pg } = await fetchPage(sid, ts, tag, isFeed() ? words[0] : "", pages + 1);
-          if (!raw.length) break;
+          if (!raw.length) { ended = true; break; }
           addItems(raw);
           for (const it of items) {
             if (allStop) break;
+            if (limit && done >= limit) { hitLimit = true; break; }
             if (it.isTop) continue;
             const rec = merge(it);
             if (!rec || !rec.id || seenIds.has(rec.id) || !rec.imgs.length || !String(rec.title || "").trim()) continue;
             if (words.length && !words.some((w) => rec.title.toLowerCase().includes(w))) { filtered++; continue; }
             seenIds.add(rec.id);
-            const res = await bg({ type: "szwegoItem", body: { line, dest: "queue", shop: "", only_new: onlyNew, need_size: true, item: { id: rec.id, title: rec.title, imgs: rec.imgs } } });
+            const res = await bg({ type: "szwegoItem", body: { line, dest: "queue", shop: isFeed() ? "" : sid, only_new: onlyNew, need_size: true, item: { id: rec.id, title: rec.title, imgs: rec.imgs, price: rec.price, price_strict: true } } });
             if (!res || !res.ok) {
               errors++;
-              if (!res || /Failed to fetch|не запущ/i.test(res.error || "")) { say("⚠️ Программа Donini Poster не отвечает — запустите её."); allStop = true; break; }
+              if (!res || /Failed to fetch|не запущ/i.test(res.error || "")) {
+                let dead = false;
+                try { dead = !chrome.runtime || !chrome.runtime.id; } catch (e) { dead = true; }
+                say(dead ? "⚠️ Расширение обновилось — обновите эту страницу (F5) и нажмите ещё раз." : "⚠️ Программа Donini Poster не отвечает — запустите её и нажмите ещё раз.");
+                allStop = true; break;
+              }
               continue;
             }
-            if (res.skipped) { if (res.reason === "нет размера") noSize++; else skipped++; }
+            if (res.skipped) { if (res.reason === "нет размера") noSize++; else if (/цен/.test(res.reason || "")) noPrice++; else if (res.reason === "повтор") dups++; else if (/надпис/.test(res.reason || "")) cnAll++; else if (res.reason === "ненужный бренд") badBrand++; else if (/бижутер/.test(res.reason || "")) jwOther++; else skipped++; }
             else done++;
-            say(`⬇ «${tagName}»: в очередь ${done}` + (skipped ? `, уже были ${skipped}` : "") + (noSize ? `, без размера ${noSize}` : "") + (errors ? `, ошибок ${errors}` : "") + (res.folder ? `\nпоследний: ${res.folder}` + (rec.extra ? ` (+${rec.extra} пост(а) с доп. фото)` : "") : ""));
+            say(`⬇ «${tagName}»: в очередь ${done}` + (skipped ? `, уже были ${skipped}` : "") + (noSize ? `, без размера ${noSize}` : "") + (noPrice ? `, цена не по таблице ${noPrice}` : "") + (dups ? `, повторов ${dups}` : "") + (cnAll ? `, с иероглифами на фото ${cnAll}` : "") + (badBrand ? `, Coach/Burberry ${badBrand}` : "") + (jwOther ? `, не серьги/кольца/подвески/браслеты ${jwOther}` : "") + (errors ? `, ошибок ${errors}` : "") + (res.folder ? `\nпоследний: ${res.folder}` + (rec.extra ? ` (+${rec.extra} пост(а) с доп. фото)` : "") : ""));
           }
-          if (!pg || !pg.isLoadMore || !pg.pageTimestamp || pg.pageTimestamp === ts) break;
+          if (hitLimit) break;
+          if (!pg || !pg.isLoadMore || !pg.pageTimestamp || pg.pageTimestamp === ts) { ended = true; break; }
           ts = pg.pageTimestamp;
         }
-        say(`${allStop ? "Остановлено" : "Готово"}: в очередь ${done}` + (filtered ? `, без нужных слов ${filtered}` : "") + (skipped ? `, уже были раньше ${skipped}` : "") + (noSize ? `, пропущено без размера в описании ${noSize}` : "") + (errors ? `, ошибок ${errors}` : "") + ".");
+        if (!isFeed()) {  // запоминаем место: следующий раз начнём с этой страницы (уже скачанные пропустятся)
+          if (ended && !allStop) { LS(pk, ""); LS(pk + "|n", "0"); }
+          else if (pageTs > 0 || done) { LS(pk, String(pageTs > 0 ? pageTs : -1)); LS(pk + "|n", String(Number(LS(pk + "|n") || 0) + done)); }
+        }
+        if (hitLimit) say(`✓ Скачано ${done} — лимит за раз. Проверьте очередь и нажмите «⬇ Всё сразу» ещё раз — продолжу с этого места.` + (dups ? `\nПовторов пропущено: ${dups}` : "") + (noPrice ? `, цена вне таблицы: ${noPrice}` : "") + (skipped ? `, уже были: ${skipped}` : ""));
+        else if (!(allStop && errors && !done)) say(`${allStop ? "Остановлено" : "Готово"}: в очередь ${done}` + (filtered ? `, без нужных слов ${filtered}` : "") + (skipped ? `, уже были раньше ${skipped}` : "") + (noSize ? `, пропущено без размера в описании ${noSize}` : "") + (noPrice ? `, пропущено — цена вне таблицы или нет цены ${noPrice}` : "") + (dups ? `, повторов (тот же товар выложен заново) ${dups}` : "") + (cnAll ? `, пропущено с китайскими надписями на фото ${cnAll}` : "") + (badBrand ? `, пропущено ненужных брендов ${badBrand}` : "") + (jwOther ? `, пропущено (брошки, заколки и т.п.) ${jwOther}` : "") + (errors ? `, ошибок ${errors}` : "") + ".");
       } catch (e) { say("⚠️ " + e.message); errors++; }
       allBusy = false;
       $("all").style.display = ""; $("stopAll").style.display = "none";
@@ -1995,8 +2166,9 @@
       // сколько фото у этого товара (весь пост, а не одно фото) — видно сразу на кнопке
       let nph = 0;
       try {
-        if (!phCount.has(el)) { const c = el.tagName === "IMG" ? cardOf(el) : null; phCount.set(el, c ? c.imgs.length : 0); }
-        nph = phCount.get(el);
+        // на странице в превью видно только 3 фото — настоящее число берём из списка товаров альбома (если он уже загружен)
+        const rec = apiMap.get(keyOf(url));
+        nph = rec ? rec.imgs.length : 0;
       } catch (e) {}
       btn.textContent = nph > 1 ? `⬇ Товар в очередь (${nph} фото)` : "⬇ Товар в очередь";
       btn.style.left = Math.max(4, r.right - 190) + "px";
@@ -2089,7 +2261,7 @@
         if (!linesLoaded) await loadLines();
         const force = lastSeen === item.id;
         btn.textContent = `⏳ качаю ${item.imgs.length} фото…`;
-        const r = await bg({ type: "szwegoItem", body: { line: $("line").value, dest: "queue", shop: "", only_new: !force, need_size: false, item: { id: item.id, title: item.title, imgs: item.imgs } } });
+        const r = await bg({ type: "szwegoItem", body: { line: $("line").value, dest: "queue", shop: isFeed() ? "" : (shopId() || ""), only_new: !force, need_size: false, item: { id: item.id, title: item.title, imgs: item.imgs, price: item.price || "" } } });
         if (!r || !r.ok) {
           let dead = false;
           try { dead = !chrome.runtime || !chrome.runtime.id; } catch (e) { dead = true; }

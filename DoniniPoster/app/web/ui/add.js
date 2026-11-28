@@ -97,6 +97,8 @@ function drawCatalog(){
       <label class="field" style="flex:1;min-width:180px">Поиск<input id="catSearch" placeholder="название, модель, артикул…"></label>
       <label class="field">Кладу в очередь<select id="pullLine">${lineSelOpts(store("pullLine") || "__auto", true)}</select></label>
       <label class="check small" style="align-self:flex-end;margin-bottom:8px"><input type="checkbox" id="catHide" ${store("catHide") === "1" ? "checked" : ""}> скрыть уже в очереди</label>
+      <label class="check small" style="align-self:flex-end;margin-bottom:8px" title="Скрыть товары «Męska damska…» (унисекс), которые на сайте стоят и в женских категориях"><input type="checkbox" id="catNoMen" ${store("catNoMen") === "1" ? "checked" : ""}> без «Męska…»</label>
+      <label class="check small" style="align-self:flex-end;margin-bottom:8px" title="Не показывать товары, которые уже добавляли в очередь раньше (↻)"><input type="checkbox" id="catHideWas" ${store("catHideWas") === "1" ? "checked" : ""}> скрыть уже добавленные раньше</label>
     </div>
     <div class="row" style="margin:10px 0">
       <span class="small muted" style="flex:1">Нажмите на товар — он скачается в очередь (можно подряд).</span>
@@ -107,9 +109,12 @@ function drawCatalog(){
     </div>
     <div id="catProg" class="banner info hidden" style="margin-bottom:10px"><div class="t"><b id="catProgT"></b><div class="pbar"><i id="catProgBar" style="width:0%"></i></div></div></div>
     <div id="catGrid" class="catgrid"></div>
-    <div class="row" style="justify-content:center;margin-top:12px"><button id="catMore" class="hidden">Показать ещё</button></div></div>`;
+    <div class="row" style="justify-content:center;margin-top:12px;flex-direction:column;align-items:center;gap:6px"><div id="catCount" class="small muted"></div><button id="catMore" class="hidden">Показать ещё</button></div></div>
+    <div id="catCountFloat" style="position:fixed;right:18px;bottom:18px;z-index:50;background:var(--surface-2,#2b221b);border:1px solid var(--border,#5a4a3c);border-radius:10px;padding:6px 12px;font-size:13px;display:none"></div>`;
   $("#pullLine").onchange = e => store("pullLine", e.target.value);
   $("#catHide").onchange = e => { store("catHide", e.target.checked ? "1" : ""); catRender(); };
+  $("#catHideWas").onchange = e => { store("catHideWas", e.target.checked ? "1" : ""); catRender(); };
+  $("#catNoMen").onchange = e => { store("catNoMen", e.target.checked ? "1" : ""); catRender(); };
   $("#catBrand").onchange = () => { store("catBrand", $("#catBrand").value); catLoad(true); };
   let t = null; $("#catSearch").oninput = () => { clearTimeout(t); t = setTimeout(() => catLoad(true), 500); };
   $("#catCats").onchange = e => { CAT.cat = e.target.value; store("catCat", CAT.cat); catLoad(true); };
@@ -133,8 +138,23 @@ async function catRefresh(manual){
     try{ const r = await fetchT("/api/woo/lists?fresh=1");
       if(!r.categories) err = r.detail || "сайт не ответил";
       else { const cats = r.categories.filter(c => c.count > 0).sort((a, b) => b.count - a.count);
-        let sc = store("catCat") || ""; if(sc && !cats.some(c => String(c.id) === sc)) sc = ""; CAT.cat = sc;
-        $("#catCats").innerHTML = `<option value="">все категории</option>` + cats.map(c => `<option value="${c.id}" ${String(c.id) === sc ? "selected" : ""}>${esc(c.name)} · ${c.count}</option>`).join(""); }
+        // подборки из нескольких категорий сайта сразу: «Женские сумки» = все «Torebki…» в «DLA NIEJ» и т.п.
+        const byId = Object.fromEntries(r.categories.map(c => [c.id, c]));
+        const root = (c) => { let x = c, k = 0; while(x && x.parent && byId[x.parent] && k++ < 10) x = byId[x.parent]; return (x && x.name) || ""; };
+        const pick = (rootRe, nameRe, notRe) => cats.filter(c => rootRe.test(root(c)) && nameRe.test(c.name) && !(notRe && notRe.test(c.name)));
+        const PRESETS = [
+          ["👜 Женские сумки (все)", pick(/niej/i, /torebk/i)],
+          ["🎒 Женские рюкзаки", pick(/niej/i, /plecak/i)],
+          ["💼 Мужские сумки (все)", pick(/niego/i, /torb|torebk|kopert|listono|saszet/i, /podr[óo]ż/i)],
+          ["🎒 Мужские рюкзаки", pick(/niego/i, /plecak/i)],
+        ].filter(([, list]) => list.length);
+        const pval = (list) => list.map(c => c.id).join(",");
+        let sc = store("catCat") || "";
+        if(sc && !cats.some(c => String(c.id) === sc) && !PRESETS.some(([, l]) => pval(l) === sc)) sc = "";
+        CAT.cat = sc;
+        $("#catCats").innerHTML = `<option value="">все категории</option>` +
+          (PRESETS.length ? `<optgroup label="Подборки">` + PRESETS.map(([nm, l]) => `<option value="${pval(l)}" ${pval(l) === sc ? "selected" : ""}>${esc(nm)} · ${l.reduce((a, c) => a + c.count, 0)}</option>`).join("") + `</optgroup><optgroup label="Категории сайта">` : "") +
+          cats.map(c => `<option value="${c.id}" ${String(c.id) === sc ? "selected" : ""}>${esc(c.name)} · ${c.count}</option>`).join("") + (PRESETS.length ? `</optgroup>` : ""); }
     }catch(e){ err = e.name === "AbortError" ? "сайт doninisklep.com долго не отвечает" : String(e.message || e); }
     if(err && $("#catCats").options.length < 2){ $("#catCats").innerHTML = `<option value="">категории не загрузились</option>`; toast("Категории не загрузились: " + err, true); }
     try{ const b = await fetchT("/api/woo/brands?fresh=1"); if(b.brands){ $("#catBrand").innerHTML = `<option value="">все бренды</option>` + b.brands.filter(x => x.count).map(x => `<option value="${x.id}">${esc(x.name)} (${x.count})</option>`).join("");
@@ -143,30 +163,64 @@ async function catRefresh(manual){
     if(manual) toast("✓ Каталог обновлён с сайта");
   } finally { CAT.busy = false; if(btn) btn.disabled = false; }
 }
-function catQuery(pg){ return new URLSearchParams({category: CAT.cat, brand: $("#catBrand").value, search: $("#catSearch").value.trim(), page: pg ?? CAT.page}); }
+const MEN_RE = /m[eę]sk|męż|\bmen\b|\bmens\b/i;
+function catQuery(pg){ const q = new URLSearchParams({category: CAT.cat, brand: $("#catBrand").value, search: $("#catSearch").value.trim(), page: pg ?? CAT.page});
+  if($("#catNoMen") && $("#catNoMen").checked) q.set("no_men", "1"); return q; }
 function catFilterName(){
   const cat = CAT.cat ? ($("#catCats").selectedOptions[0] || {textContent: ""}).textContent.replace(/\s*·.*$/, "") : "";
   const br = $("#catBrand").value ? $("#catBrand").selectedOptions[0].textContent.replace(/\s*\(\d+\)$/, "") : "";
   const q = $("#catSearch").value.trim();
   return [br, cat, q && `«${q}»`].filter(Boolean).join(" · ") || "весь каталог";
 }
+// счётчик «загружено N из M» + бесконечная прокрутка: дошли до низа — сами подгружаем следующую страницу
+function catCountUpd(){
+  const t = CAT.total, n = CAT.items.length;
+  const txt = !n ? "" : t ? (n >= t || !CAT.more ? `✓ Загружено всё: ${n} из ${t}` : `Загружено ${n} из ${t} — листайте вниз, подгрузится ещё`)
+    : (CAT.more ? `Загружено ${n} — листайте вниз, подгрузится ещё` : `✓ Это конец каталога: ${n} шт.`);
+  const c = $("#catCount"); if(c) c.textContent = txt;
+  const f = $("#catCountFloat"); if(f){ f.textContent = n ? (t ? `${n} / ${t}` + (CAT.more ? "" : " ✓ конец") : `${n}` + (CAT.more ? "" : " ✓ конец")) : ""; f.style.display = n && $("#catGrid") && $("#catGrid").offsetParent ? "" : "none"; }
+}
+let catObs = null;
+function catInfinite(){
+  const btn = $("#catMore"); if(!btn || catObs) return;
+  catObs = new IntersectionObserver((ents) => {
+    if(ents.some(e => e.isIntersecting) && CAT.more && !CAT.loading){ CAT.page++; catLoad(false); }
+  }, {rootMargin: "600px"});
+  catObs.observe(btn);
+}
 async function catLoad(reset){
   if(!$("#catGrid")) return;
+  if(!reset && CAT.loading) return;
+  CAT.loading = true;
+  try { await catLoad0(reset); } finally { CAT.loading = false; catCountUpd(); catInfinite(); setTimeout(catMaybeMore, 300); }
+}
+// низ каталога уже виден (мало товаров на экране) — грузим дальше, не дожидаясь прокрутки
+function catMaybeMore(){
+  const b = $("#catMore"); if(!b || !CAT.more || CAT.loading || !b.offsetParent) return;
+  if(b.getBoundingClientRect().top < innerHeight + 600){ CAT.page++; catLoad(false); }
+}
+addEventListener("scroll", () => { catCountUpd(); catMaybeMore(); }, {passive: true, capture: true});
+async function catLoad0(reset){
   $("#catAllF").textContent = `⬇ Скачать все: ${catFilterName()}`;
-  if(reset){ CAT.page = 1; CAT.items = []; $("#catGrid").innerHTML = `<div class="empty">Загружаю товары с сайта…</div>`; }
+  if(reset){ CAT.page = 1; CAT.items = []; CAT.total = null; CAT.more = false; $("#catGrid").innerHTML = `<div class="empty">Загружаю товары с сайта…</div>`; }
   $("#catMore").classList.add("hidden");
   let r = null, er = "";
   try{ r = await fetchT("/api/woo/catalog?" + catQuery(), 45000); }catch(e){ er = e.name === "AbortError" ? "Сайт doninisklep.com долго не отвечает." : "Программа не ответила."; }
   if(!r || !r.products){ $("#catGrid").innerHTML = `<div class="empty">${esc(er || (r && r.detail) || "Сайт не подключён — очередь «Мой сайт» → «⚙️ Настройки очереди».")}<br><button class="sm" style="margin-top:8px" onclick="catRefresh(true)">⟳ Ещё раз</button></div>`; return; }
   CAT.items = CAT.items.concat(r.products);
+  if(r.total) CAT.total = r.total;
+  CAT.more = !!r.more;
   $("#catMore").classList.toggle("hidden", !r.more);
+  $("#catMore").textContent = "Показать ещё";
   catRender();
 }
 function catRender(){
   const g = $("#catGrid"); if(!g) return;
-  const hide = $("#catHide").checked, list = CAT.items.filter(p => !(hide && p.in_queue));
+  const hide = $("#catHide").checked, hideWas = $("#catHideWas") && $("#catHideWas").checked;
+  const noMen = $("#catNoMen") && $("#catNoMen").checked;
+  const list = CAT.items.filter(p => !(hide && p.in_queue) && !(hideWas && p.was_added && !p.in_queue) && !(noMen && MEN_RE.test(p.name || "")));
   g.innerHTML = list.length ? list.map(p => `<div class="ptile${p.in_queue ? " done" : ""}" data-pid="${p.id}" title="${esc(p.name)}">
-      ${CAT_DONE[p.id] || p.in_queue ? `<span class="bdg">✓ в очереди</span>` : ""}<img loading="lazy" src="${esc(p.img)}" alt="">
+      ${CAT_DONE[p.id] || p.in_queue ? `<span class="bdg">✓ в очереди</span>` : p.was_added ? `<span class="bdg" style="background:#5a4a3c" title="Этот товар уже добавляли в очередь раньше (сейчас его в очереди нет — выставлен или убран)">↻ добавляли${/^\d{4}-\d\d-\d\d$/.test(p.was_added) ? " " + p.was_added.slice(8,10) + "." + p.was_added.slice(5,7) : ""}</span>` : ""}<img loading="lazy" src="${esc(p.img)}" alt="">
       ${CAT.running.has(p.id) ? `<div class="ovl"><div class="spin"></div>Скачиваю…</div>` :
         CAT_DONE[p.id] && Date.now() - CAT_DONE[p.id].t < 4000 ? `<div class="ovl ok">✓ Добавлено<br>в «${esc(CAT_DONE[p.id].line)}»</div>` :
         CAT_FAIL[p.id] ? `<div class="ovl er">⚠️ Не скачалось<br>нажмите ещё раз</div>` : ""}

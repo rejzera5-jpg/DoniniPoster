@@ -12,19 +12,22 @@ function drawEdits(){
       <div class="field" style="margin-top:12px">На каких сайтах</div>
       <div class="checks">${sites.map(s => `<label><input type="checkbox" data-es="${esc(s.id)}" ${/vatera/.test(s.id) ? "checked" : ""}>${esc(s.name)}</label>`).join("")}</div>
       <div class="grid3" style="margin-top:12px">
-        <label class="field">Выставлены (дата)<input id="edDate" type="date" value="${ymd(y)}"></label>
+        <label class="field">Выставлены с (дата)<input id="edDate" type="date" value="${ymd(y)}"></label>
+        <label class="field">по (дата)<input id="edDateTo" type="date" value="${ymd(new Date())}"></label>
         <label class="field">Было в названии<input id="edFind" value="${esc(store("edFind") || "Női és férfi bőr táska hátizsák")}"></label>
-        <label class="field">Новое название (код товара останется)<input id="edRepl" value="${esc(store("edRepl") || "")}" placeholder="например: Női bőr táska"></label>
+        <label class="field">Новое название (пусто = просто убрать слово из «Было в названии»)<input id="edRepl" value="${esc(store("edRepl") || "")}" placeholder="пусто — убрать слово, например бренд Hermes"></label>
       </div>
+      <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="edKeep"> Название не менять — только то, что в записи исправления (например, «Płeć → Damskie» на OLX.pl)</label>
       <div class="row" style="margin-top:12px"><button id="edPrevBtn">🔎 Посмотреть, что исправится</button><span class="spacer"></span><span id="edStatus" class="small muted"></span></div></div>
     <div id="edPrev"></div>
     <div class="card"><div class="row">
       <button data-e="test" title="Бот исправит первое объявление и остановится перед сохранением — нажмёте сами">🧪 Проверить на одном</button>
-      <button class="primary" data-e="start">▶ Исправить все</button><button data-e="pause" id="edPause">⏸ Пауза</button>
+      <button class="primary" data-e="start">▶ Исправить все</button><button class="go" data-e="run" title="Запускает исправления сразу, без очереди — новые объявления в это время не выставляются">⚡ Только исправить (без очереди)</button><button data-e="pause" id="edPause">⏸ Пауза</button>
       <span class="spacer"></span><button class="danger" data-e="cancel">Отменить исправление</button></div>
-      <div class="small muted" style="margin-top:8px">Чтобы исправления шли, должна работать хотя бы одна очередь (▶ Старт) — или запустите «📦 Пачкой на один сайт».</div></div>`;
+      <div class="small muted" style="margin-top:8px">«▶ Исправить все» ставит объявления в работу — они исправляются вперемешку с очередью. Нужно только исправить — потом нажмите «⚡ Только исправить»: бот пройдёт по ним подряд, новые объявления не выставляет.</div></div>`;
   $("#edFind").onchange = e => store("edFind", e.target.value); $("#edRepl").onchange = e => store("edRepl", e.target.value);
-  $("#edPrevBtn").onclick = edPreview;
+  $("#edKeep").onchange = edPreview;
+  $("#edPrevBtn").onclick = edPreview; $("#edDate").onchange = edPreview; $("#edDateTo").onchange = edPreview; $("#edFind").oninput = () => { clearTimeout(ED.t); ED.t = setTimeout(edPreview, 500); };
   $$("[data-es]").forEach(c => c.onchange = edPreview);
   $("#page-edits").onclick = async e => {
     const b = e.target.closest("[data-e]"); if(b) return edAct(b.dataset.e);
@@ -40,7 +43,7 @@ function drawEdits(){
   };
   edPreview();
 }
-const edBody = () => ({sites: $$("[data-es]").filter(c => c.checked).map(c => c.dataset.es), date: $("#edDate").value, find: $("#edFind").value, replace: $("#edRepl").value});
+const edBody = () => ({sites: $$("[data-es]").filter(c => c.checked).map(c => c.dataset.es), date: $("#edDate").value, date_to: $("#edDateTo").value, find: $("#edFind").value, replace: $("#edRepl").value, keep_title: $("#edKeep").checked});
 async function edPreview(){
   try{ ED.prev = await post("/api/edit/preview", edBody()); }catch(e){ return; }
   $("#edPrev").innerHTML = ED.prev.sites.length ? ED.prev.sites.map(x => `<div class="card"><div class="row"><b>${esc(x.name)}: ${x.count} объявлений</b>
@@ -51,13 +54,13 @@ async function edPreview(){
       <input data-eurl="${esc(x.site)}" value="${esc(x.edit_url || "")}" placeholder="${x.site === "vatera" ? "https://www.vatera.hu/item/mod/?id={ad_id}" : "страница «Мои объявления», где есть поиск"}"></label>
       <button data-esave="${esc(x.site)}" style="align-self:flex-end">💾</button></div>
     ${x.samples.some(s => s.title) ? `<div class="small muted" style="margin-top:6px">Пример: ${x.samples.slice(0, 3).map(s => `<br>${esc(s.code)} → «${esc(s.title)}»`).join("")}</div>` : ""}</div>`).join("")
-    : `<div class="card muted small">Нет выставленных объявлений за эту дату на выбранных сайтах.</div>`;
+    : `<div class="card muted small">Нет выставленных объявлений за эти даты на выбранных сайтах${!$("#edRepl").value.trim() && $("#edFind").value.trim() ? ` со словом «${esc($("#edFind").value.trim())}»` : ""}.</div>`;
   edStatus();
 }
 async function edStatus(){
   if(!$("#edStatus")) return;
   try{ const r = await api("/api/edit/status");
-    $("#edStatus").innerHTML = (r.left ? `<b>Осталось: ${r.left}</b>${r.errors ? `, <span class="warn">с ошибкой: ${r.errors}</span>` : ""} · исправлено: ${r.done}${r.paused ? ` · <span class="warn">на паузе</span>` : ""}` : (r.done ? `<span class="ok">Исправлено: ${r.done}</span>` : "")) +
+    $("#edStatus").innerHTML = (r.left ? `<b>Осталось: ${r.left}</b>${r.errors ? `, <span class="warn">с ошибкой: ${r.errors}</span>` : ""} · исправлено: ${r.done}${r.paused ? ` · <span class="warn">на паузе</span>` : ""}${r.run ? ` · <span class="ok">⚡ только исправления</span>` : ""}` : (r.done ? `<span class="ok">Исправлено: ${r.done}</span>` : "")) +
       (r.manual && r.manual.length ? `<br><span class="warn">Исправить вручную (нет номера объявления): ${esc(r.manual.join(", "))}</span>` : "");
     $("#edPause").textContent = r.paused ? "▶ Продолжить" : "⏸ Пауза";
     const n = $("#nEdits"); n.textContent = r.left || ""; n.classList.toggle("hidden", !r.left);
@@ -65,12 +68,14 @@ async function edStatus(){
 }
 async function edAct(a){
   if(a === "pause"){ const r = await api("/api/edit/status"); await act(() => post("/api/edit/pause", {paused: !r.paused})); return edStatus(); }
+  if(a === "run"){ const r = await act(() => post("/api/edit/run")); if(r && r.ok === false) toast(r.error, true); else if(r) toast(`⚡ Исправляю ${r.count} объявлений — новые не выставляются`); return edStatus(); }
   if(a === "cancel"){ if(!confirm("Снять все задания исправления? Объявления останутся как есть.")) return; await act(() => post("/api/edit/cancel"), "Исправление отменено"); return edStatus(); }
-  if(!$("#edRepl").value.trim()) return toast("Впишите новое название", true);
+  if(!$("#edKeep").checked && !$("#edRepl").value.trim() && !$("#edFind").value.trim()) return toast("Впишите новое название или слово, которое убрать", true);
+  const rm = !$("#edKeep").checked && !$("#edRepl").value.trim();
   if(a === "start"){
     await edPreview(); const n = ED.prev ? ED.prev.sites.reduce((s, x) => s + x.count, 0) : 0;
     if(!n) return toast("Не найдено объявлений для исправления", true);
-    if(!confirm(`Исправить название в ${n} объявлениях?`)) return;
+    if(!confirm(rm ? `Убрать «${$("#edFind").value.trim()}» из названия в ${n} объявлениях?` : ($("#edKeep").checked ? `Исправить ${n} объявлений по записи исправления (название не меняется)?` : `Исправить название в ${n} объявлениях?`))) return;
     await act(() => post("/api/edit/start", edBody()), r => `✏️ В работе: ${r.count}. Исправления идут, пока работает очередь`);
   }
   if(a === "test"){

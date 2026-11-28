@@ -1,7 +1,5 @@
 // «Сводка» — всё главное на одном экране: очереди с кнопками, что сегодня выставлено, что требует внимания.
-// «Instagram» — заготовка раздела на будущее.
 PAGES.home = { show(){ drawHome(); }, refresh(){ drawHome(true); } };
-PAGES.insta = { show(){ drawInsta(); } };
 let HOME_LOG = [];
 async function homeLog(){ try{ HOME_LOG = (await api("/api/logs?n=60")).logs.slice(-12).reverse(); }catch(e){} }
 setInterval(() => { if(page === "home") homeLog(); }, 5000);
@@ -64,24 +62,3 @@ function drawHome(soft){
   };
 }
 homeLog().then(() => { if(page === "home"){ $("#page-home").__h = ""; drawHome(); } });
-
-function drawInsta(){
-  $("#page-insta").innerHTML = `<div class="row"><h1>📸 Instagram</h1><span class="pill info">скоро</span></div>
-    <div class="card"><h3>Что здесь будет</h3>
-      <div class="muted">Раздел для Instagram: товары из этих же очередей → посты и сторис по расписанию. Те же кнопки Старт / Пауза / Стоп и уведомления в Telegram.</div>
-      <ul class="soon">
-        <li>посты из выбранной очереди: фото товара + текст + хэштеги (текст — из шаблонов Donini);</li>
-        <li>сколько постов в день и в какие часы;</li>
-        <li>ежедневная сторис;</li>
-        <li>видно, что опубликовано, а что ждёт; ошибки — красным, как в очередях;</li>
-        <li>уведомления в Telegram, как для досок.</li>
-      </ul></div>
-    <div class="grid2">
-      <div class="card"><h3>Аккаунт</h3><div class="muted small">Подключение аккаунта Instagram появится здесь.</div>
-        <div class="row" style="margin-top:10px"><button disabled>Подключить аккаунт</button></div></div>
-      <div class="card"><h3>Расписание</h3><div class="muted small">Очередь, постов в день, часы публикации.</div>
-        <div class="grid2" style="margin-top:10px"><label class="field">Очередь<select disabled>${boardQueues().map(q => `<option>${esc(q.name)}</option>`).join("")}</select></label>
-          <label class="field">Постов в день<input disabled value="5"></label></div></div>
-    </div>
-    <div class="small muted">Чтобы начать делать этот раздел, напишите: какой аккаунт, какие товары и в какое время публиковать.</div>`;
-}

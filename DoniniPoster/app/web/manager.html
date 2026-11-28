@@ -12,23 +12,28 @@
 /* Donini Poster: Manager внутри программы — тёмная тема, шаблоны и правки берутся из программы и сохраняются в неё */
 (function(){
   document.documentElement.dataset.theme = "dark";
+  // Источник правды — программа: при каждом открытии берём шаблоны и правки из неё (а не старую копию браузера),
+  // а при сохранении сообщаем, с какой версии начинали — устаревшую программа не примет
+  var rev = "";
   try {
-    if (localStorage.getItem("plt_customTypes") === null && localStorage.getItem("plt_overrides_v1") === null) {
-      var x = new XMLHttpRequest(); x.open("GET", "/api/manager/data", false); x.send();
-      var d = JSON.parse(x.responseText);
-      localStorage.setItem("plt_customTypes", JSON.stringify(d.customTypes || []));
-      localStorage.setItem("plt_overrides_v1", JSON.stringify(d.overrides || {}));
-    }
+    var x = new XMLHttpRequest(); x.open("GET", "/api/manager/data", false); x.send();
+    var d = JSON.parse(x.responseText);
+    localStorage.setItem("plt_customTypes", JSON.stringify(d.customTypes || []));
+    localStorage.setItem("plt_overrides_v1", JSON.stringify(d.overrides || {}));
+    rev = d.rev || "";
   } catch (e) {}
-  var last = "";
+  var last = (localStorage.getItem("plt_customTypes") || "[]") + "|" + (localStorage.getItem("plt_overrides_v1") || "{}");
   function sync(){
     try {
       var ct = localStorage.getItem("plt_customTypes") || "[]", ov = localStorage.getItem("plt_overrides_v1") || "{}";
       var sig = ct + "|" + ov; if (sig === last) return;
       var o = {}; try { o = JSON.parse(ov) || {}; } catch (e) {}
       fetch("/api/templates/sync", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({customTypes: JSON.parse(ct), titleOverrides: o.titleOverrides || {}, bodyOverrides: o.bodyOverrides || {}})})
-        .then(function(r){ if (r.ok) last = sig; });
+        body: JSON.stringify({customTypes: JSON.parse(ct), titleOverrides: o.titleOverrides || {}, bodyOverrides: o.bodyOverrides || {}, base: rev})})
+        .then(function(r){ return r.json(); }).then(function(j){
+          if (j && j.stale) { alert("Шаблоны поменялись в другом окне. Страница обновится — повторите правку."); location.reload(); return; }
+          if (j && j.ok) { last = sig; if (j.rev) rev = j.rev; }
+        });
     } catch (e) {}
   }
   setInterval(sync, 3000); addEventListener("beforeunload", sync);
@@ -1113,6 +1118,15 @@
   const PHONECASES_LANGS = PHONECASES_RAW.map(r => ({ code: r.code, name: r.name,
     title: (b) => fillCase(r.tp, b, ""),
     body: () => r.body.split("\n").slice(1).join("\n") }));  // универсальный текст — без модели телефона
+
+  // ---- Бижутерия (серьги / кольца / подвески / браслеты) — тип ставится товару при скачивании ----
+  const JEWELRY_NOUNS = {"PL": ["Kolczyki damskie", "Pierścionek damski", "Naszyjnik damski z zawieszką", "Bransoletka damska", "Biżuteria damska"], "HU": ["Női fülbevaló", "Női gyűrű", "Női nyaklánc medállal", "Női karkötő", "Női ékszer"], "DE": ["Damen Ohrringe", "Damen Ring", "Damen Halskette mit Anhänger", "Damen Armband", "Damenschmuck"], "ES": ["Pendientes de mujer", "Anillo de mujer", "Collar con colgante de mujer", "Pulsera de mujer", "Bisutería de mujer"], "NL": ["Dames oorbellen", "Dames ring", "Dames ketting met hanger", "Dames armband", "Dames sieraden"], "PT": ["Brincos femininos", "Anel feminino", "Colar feminino com pingente", "Pulseira feminina", "Bijutaria feminina"], "RO": ["Cercei de damă", "Inel de damă", "Colier de damă cu pandantiv", "Brățară de damă", "Bijuterii de damă"], "HR": ["Ženske naušnice", "Ženski prsten", "Ženska ogrlica s privjeskom", "Ženska narukvica", "Ženski nakit"], "CZ": ["Dámské náušnice", "Dámský prsten", "Dámský náhrdelník s přívěskem", "Dámský náramek", "Dámské šperky"], "GR": ["Γυναικεία σκουλαρίκια", "Γυναικείο δαχτυλίδι", "Γυναικείο κολιέ με μενταγιόν", "Γυναικείο βραχιόλι", "Γυναικεία κοσμήματα"], "AT": ["Damen Ohrringe", "Damen Ring", "Damen Halskette mit Anhänger", "Damen Armband", "Damenschmuck"], "BE": ["Dames oorbellen", "Dames ring", "Dames ketting met hanger", "Dames armband", "Dames sieraden"]};
+  const JEWELRY_BODY = {"PL": ["Rozmiar", "Materiał: wysokiej jakości metal, cyrkonie\nCzas dostawy: ok. 14 dni.\nDoskonała jakość.\nZdjęcia rzeczywistego produktu!\n\nPłatność za pobraniem lub przelewem.\nIdealny prezent!"], "HU": ["Méret", "Anyag: kiváló minőségű fém, cirkónia\n\nA fotók valódiak!\n\nA minőség kiváló!\n\nAjándéknak is tökéletes!!!\n\nSzállítás 2–4 héten belül"], "DE": ["Größe", "Material: hochwertiges Metall, Zirkonia\nLieferzeit: ca. 14 Tage.\nHervorragende Qualität.\nFotos vom tatsächlichen Produkt!\n\nZahlung per Nachnahme oder per Banküberweisung.\nIdeal als Geschenk!"], "ES": ["Tamaño", "Material: metal de alta calidad, circonitas\nEntrega: Aprox. 4-5 días\nExcelente calidad\n¡Foto real!\n\nEnvío a cualquier país."], "NL": ["Maat", "Materiaal: hoogwaardig metaal, zirkonia\nLevertijd: ongeveer 14 dagen.\nUitstekende kwaliteit.\nFoto's van het echte product!\n\nBetaling onder rembours of via bankoverschrijving.\nIdeaal als cadeau!"], "PT": ["Tamanho", "Material: metal de alta qualidade, zircónias\nPrazo de entrega: aproximadamente 14 dias.\nQualidade excelente.\nFotos do produto real!\nPagamento à cobrança ou por transferência bancária.\nIdeal para oferecer como presente!"], "RO": ["Mărime", "Material: metal de calitate superioară, zirconii\nTermen de livrare: aprox. 14 zile.\nCalitate excelentă.\nFotografii reale ale produsului!\n\nPlata ramburs sau prin transfer bancar.\nIdeal ca cadou!"], "HR": ["Veličina", "Materijal: kvalitetan metal, cirkoni\nRok isporuke: oko 14 dana.\nOdlična kvaliteta.\nStvarne fotografije proizvoda!\n\nPlaćanje pouzećem ili bankovnim transferom.\nIdealno za poklon!"], "CZ": ["Velikost", "Materiál: kvalitní kov, zirkony\nDoba dodání: cca 14 dní.\nVynikající kvalita.\nSkutečné fotografie produktu!\n\nPlatba na dobírku nebo bankovním převodem.\nIdeální jako dárek!"], "GR": ["Μέγεθος", "Υλικό: μέταλλο υψηλής ποιότητας, ζιργκόν\nΧρόνος παράδοσης: περίπου 14 ημέρες.\nΕξαιρετική ποιότητα.\nΠραγματικές φωτογραφίες του προϊόντος!\n\nΠληρωμή με αντικαταβολή ή με τραπεζική μεταφορά.\nΙδανικό για δώρο!"], "AT": ["Größe", "Material: hochwertiges Metall, Zirkonia\nLieferzeit: ca. 14 Tage.\nHervorragende Qualität.\nFotos vom tatsächlichen Produkt!\n\nZahlung per Nachnahme oder per Banküberweisung.\nIdeal als Geschenk!"], "BE": ["Maat", "Materiaal: hoogwaardig metaal, zirkonia\nLevertijd: ongeveer 14 dagen.\nUitstekende kwaliteit.\nFoto's van het echte product!\n\nBetaling onder rembours of via bankoverschrijving.\nIdeaal als cadeau!"]};
+  const JEWELRY_KINDS = [["jewelry_earrings", "Бижутерия: серьги"], ["jewelry_rings", "Бижутерия: кольца"], ["jewelry_necklaces", "Бижутерия: подвески"], ["jewelry_bracelets", "Бижутерия: браслеты"], ["jewelry", "Бижутерия"]];
+  const jewelryLangs = (i) => LANG_META.map(({ code, name }) => {
+    const n = (JEWELRY_NOUNS[code] || JEWELRY_NOUNS.PL)[i], bd = JEWELRY_BODY[code] || JEWELRY_BODY.PL;
+    return { code, name, title: (b) => (b ? n + " " + b : n), body: (s) => (s ? bd[0] + ": " + s + "\n" : "") + bd[1] };
+  });
   const BUILT_IN_TYPES = [
     { id: "bags", label: "Сумки", langs: BAGS_LANGS },
     { id: "wallets", label: TYPE_LABELS.wallets, langs: buildTypeLangs("wallets") },
@@ -1125,7 +1139,8 @@
     { id: "swimsuits", label: TYPE_LABELS.swimsuits, langs: buildTypeLangs("swimsuits") },
     { id: "downjackets", label: TYPE_LABELS.downjackets, langs: buildTypeLangs("downjackets") },
     { id: "caps", label: TYPE_LABELS.caps, langs: buildTypeLangs("caps") },
-    { id: "phonecases", label: "Чехлы", langs: PHONECASES_LANGS }
+    { id: "phonecases", label: "Чехлы", langs: PHONECASES_LANGS },
+    ...JEWELRY_KINDS.map(([id, label], i) => ({ id, label, langs: jewelryLangs(i) }))
   ];
 
 

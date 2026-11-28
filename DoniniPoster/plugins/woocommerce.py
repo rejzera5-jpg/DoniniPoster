@@ -195,6 +195,27 @@ def _brand_term(woo, attr_id, brand):
     return brand  # такого бренда на сайте ещё нет — сайт создаст его сам
 
 
+_OWN_FILE = Path(__file__).resolve().parent.parent / "data" / "woo_own_ids.json"
+
+
+def _own_ids():
+    """Код товара в программе -> номер товара на сайте, который программа сама создала."""
+    try:
+        return json.loads(_OWN_FILE.read_text("utf-8"))
+    except Exception:
+        return {}
+
+
+def _remember_own(code, wid):
+    d = _own_ids()
+    d[str(code)] = int(wid)
+    try:
+        _OWN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _OWN_FILE.write_text(json.dumps(d), "utf-8")
+    except Exception:
+        pass
+
+
 _UPLOADED = {}  # код товара -> {путь фото: id на сайте}: при повторе после падения сайта фото заново не грузим
 
 
@@ -224,26 +245,59 @@ async def _post_once(ad, engine):
     w = woo.w
     # 1) фото (уже загруженные в прошлой попытке — не повторяем)
     done = _UPLOADED.setdefault(str(ad["code"]), {})
-    ids = []
-    for ph in ad["photos"]:
+    # по 3 фото одновременно — товар загружается в 2–3 раза быстрее, а сайт не перегружается; порядок фото сохраняется
+    sem = asyncio.Semaphore(3)
+
+    async def up(ph):
         if ph not in done:
-            done[ph] = await asyncio.to_thread(woo.upload_photo, ph)
-        ids.append(done[ph])
-    tpl_ref = (w.get("template") or "").strip()
+            async with sem:
+                done[ph] = await asyncio.to_thread(woo.upload_photo, ph)
+        return done[ph]
+    ids = list(await asyncio.gather(*(up(ph) for ph in ad["photos"])))
+    # у очереди может быть свой товар-образец (например чехол), иначе — общий образец из подключения сайта
+    tpl_ref = (ad.get("woo_template") or w.get("template") or "").strip()
     if tpl_ref:
         prod = await asyncio.to_thread(_from_template, woo, tpl_ref, ad, ids)
     else:
         prod = _from_texts(woo, ad, ids)
-    # товар с таким кодом уже есть (повторный запуск) — обновляем его, а не создаём дубль
-    try:
-        found = await asyncio.to_thread(woo.wc, "products", "GET", None, {"sku": str(ad["code"])})
-    except SiteDown:
-        raise
+    # товар с таким кодом уже есть. Обновляем его, ТОЛЬКО если этот товар создала сама программа для этого
+    # кода (повторный запуск). Чужой товар с таким же артикулом (старая сумка и т.п.) НЕ трогаем —
+    # создаём новый товар с артикулом «код-1» («код-2»…). Так 12.11 бижутерия записалась поверх 370 сумок.
+    code = str(ad["code"])
+    mine = _own_ids().get(code)
+    added = ""
+    try:  # когда товар попал в очередь программы: всё, что на сайте создано раньше, — точно не наше
+        added = min((str(q.get("added") or "") for q in engine.state["products"].values()
+                     if str(q.get("code")) == code and q.get("added")), default="")[:10]
     except Exception:
-        found = []
+        added = ""
+    target = None
+    for n in range(0, 20):
+        sku = code if n == 0 else f"{code}-{n}"
+        try:
+            found = await asyncio.to_thread(woo.wc, "products", "GET", None, {"sku": sku, "status": "any"})
+        except SiteDown:
+            raise
+        except Exception:
+            found = []
+        if not (isinstance(found, list) and found):
+            prod["sku"] = sku
+            break
+        f0 = found[0]
+        ours = (mine and str(f0.get("id")) == str(mine)) or \
+               (not mine and added and str(f0.get("date_created") or "")[:10] >= added)
+        if ours:
+            prod["sku"] = sku
+            target = f0["id"]
+            break
+        if n == 0:
+            engine.log(f"⚠️ Сайт: артикул {code} уже занят другим товаром («{(f0.get('name') or '')[:60]}») — "
+                       f"его не трогаю, создаю новый товар с другим артикулом")
+    else:
+        raise RuntimeError(f"артикулы {code}…{code}-19 заняты другими товарами на сайте — товар не загружен")
     try:
-        if isinstance(found, list) and found:
-            r = await asyncio.to_thread(woo.wc, f"products/{found[0]['id']}", "PUT", prod)
+        if target:
+            r = await asyncio.to_thread(woo.wc, f"products/{target}", "PUT", prod)
         else:
             r = await asyncio.to_thread(woo.wc, "products", "POST", prod)
     except SiteDown:
@@ -252,6 +306,7 @@ async def _post_once(ad, engine):
         raise RuntimeError(f"создание товара: {e}. Ключ WooCommerce должен быть с правами «Чтение/Запись»") from None
     if not r.get("id"):
         raise RuntimeError("сайт не вернул номер товара")
+    _remember_own(code, r["id"])
     _UPLOADED.pop(str(ad["code"]), None)
     return r.get("permalink") or f"{woo.base}/?p={r['id']}"
 
@@ -294,10 +349,11 @@ def _from_template(woo, ref, ad, ids):
     """Как «Duplicate» в админке: копия товара-образца, в которой меняются фото, артикул (код), бренд и размер."""
     import re
     w = woo.w
-    if _TPL.get("ref") != ref:
-        _TPL.clear()
-        _TPL.update(ref=ref, p=woo.find_product(ref))
-    t = _TPL["p"]
+    if ref not in _TPL:  # несколько образцов (бижутерия: серьги/кольца/подвески/браслеты) — помним каждый
+        if len(_TPL) > 20:
+            _TPL.clear()
+        _TPL[ref] = woo.find_product(ref)
+    t = _TPL[ref]
     old_code = str(t.get("sku") or "")
     _, old_brand = _attr_option(t, w.get("brand_attr"), ("marka", "brand", "бренд"))
     _, old_size = _attr_option(t, w.get("size_attr"), ("rozmiar", "wymiar", "size", "размер"))
@@ -314,8 +370,17 @@ def _from_template(woo, ref, ad, ids):
             text = text.replace(old_size, new_size)
         return text
 
+    # к бренду в названии образца могли прилипнуть лишние буквы (опечатка «Christian Diorl Etui…») —
+    # заменяем бренд вместе с ними, иначе у всех копий было бы «Gucci»+«l»
+    tname = t.get("name") or ""
+    if old_brand and new_brand:
+        tname = re.sub(re.escape(old_brand) + r"[^\W\d_]{0,2}(?=\s|$)", new_brand, tname, flags=re.I)
+    elif old_brand and not new_brand:  # бренд товара не известен — бренд образца в название не тащим
+        tname = re.sub(r"\s*" + re.escape(old_brand) + r"[^\W\d_]{0,2}(?=\s|$)", "", tname, flags=re.I)
+        for alias in ("Christian Dior",):
+            tname = re.sub(r"\s*" + re.escape(alias) + r"(?=\s|$)", "", tname, flags=re.I)
     # пометка дубликата WordPress («(Copy)», «(Kopia)», «(Копия)», «- Copy») — убираем
-    name = re.sub(r"\s*[\(\[]\s*(copy|kopia|копия|kopie|copia)(\s*\d+)?\s*[\)\]]|\s+[-–]\s*(copy|kopia|копия)\b", "", swap(t.get("name")), flags=re.I)
+    name = re.sub(r"\s*[\(\[]\s*(copy|kopia|копия|kopie|copia)(\s*\d+)?\s*[\)\]]|\s+[-–]\s*(copy|kopia|копия)\b", "", swap(tname), flags=re.I)
     name = re.sub(r"\s{2,}", " ", name).strip()
     if new_code and new_code not in name and old_code and old_code not in (t.get("name") or ""):
         pass  # в названии образца кода не было — и не добавляем
@@ -323,11 +388,12 @@ def _from_template(woo, ref, ad, ids):
         "name": name,
         "type": "simple",
         "status": w.get("status") or "publish",
-        "description": _put_size(swap(t.get("description")), new_size),
-        "short_description": _put_size(swap(t.get("short_description")), new_size, only_replace=True),
+        # «описание как у образца» (очередь с woo_keep_desc) — текст не трогаем вообще
+        "description": (t.get("description") or "") if ad.get("woo_keep_desc") else _put_size(swap(t.get("description")), new_size),
+        "short_description": (t.get("short_description") or "") if ad.get("woo_keep_desc") else _put_size(swap(t.get("short_description")), new_size, only_replace=True),
         "sku": new_code,
         # цена — из очереди (поле «Цена» у товара / цена в названии папки / цена линии), а не из образца
-        "regular_price": str(ad["price"]) if ad.get("price") not in ("", None, 0) else (t.get("regular_price") or ""),
+        "regular_price": str(ad["price"]) if ad.get("price") not in ("", None, 0) and not ad.get("woo_price_tpl") else (t.get("regular_price") or ""),
         "categories": [{"id": c["id"]} for c in t.get("categories") or []],
         "tags": [{"id": x["id"]} for x in t.get("tags") or []],
         "images": [{"id": i} for i in ids],
@@ -339,7 +405,8 @@ def _from_template(woo, ref, ad, ids):
         "catalog_visibility": t.get("catalog_visibility") or "visible",
     }
     # цена образца по акции у новых товаров не нужна (иначе на сайте показывалась бы она, а не ваша цена)
-    prod["sale_price"] = "" if ad.get("price") not in ("", None, 0) else (t.get("sale_price") or "")
+    # у очереди выбрано «цена как у образца» — берём и обычную, и акционную цену образца
+    prod["sale_price"] = "" if ad.get("price") not in ("", None, 0) and not ad.get("woo_price_tpl") else (t.get("sale_price") or "")
     if t.get("manage_stock") and t.get("stock_quantity") is not None:
         prod["stock_quantity"] = t["stock_quantity"]
     attrs = []
@@ -350,6 +417,8 @@ def _from_template(woo, ref, ad, ids):
         opt = (a.get("options") or [""])[0]
         if old_brand and opt == old_brand and new_brand:
             a2["options"] = [new_brand]
+        elif old_brand and opt == old_brand and not new_brand:
+            continue  # бренд товара не известен — атрибут бренда образца не копируем
         elif old_size and opt == old_size and new_size:
             a2["options"] = [new_size]
         attrs.append(a2)

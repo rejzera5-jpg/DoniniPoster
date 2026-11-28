@@ -159,6 +159,9 @@ def load_config():
         if not cfg.get("_ui5"):
             _migrate_ui5(cfg)
             save_config(cfg)
+        from . import insta  # очередь, шаблон и «сайты» Instagram (добавляются один раз)
+        if insta.ensure(cfg):
+            save_config(cfg)
         Path(cfg["queue_root"]).mkdir(parents=True, exist_ok=True)
         for line in cfg["lines"]:
             (Path(cfg["queue_root"]) / line["folder"]).mkdir(parents=True, exist_ok=True)

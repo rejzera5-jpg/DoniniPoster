@@ -100,7 +100,9 @@ function navItem(q){
   return `<button class="nav${page === "q:" + q.id ? " on" : ""}" data-q="${q.id}" title="${esc(STATE[q.run])}"><span class="ic"><i class="dot ${d}"></i></span><span>${esc(q.name)}</span>${n}</button>`;
 }
 function renderNav(){
-  const main = Q.queues.filter(q => q.group === "main"), more = Q.queues.filter(q => q.group !== "main");
+  const main = Q.queues.filter(q => q.group === "main"), more = Q.queues.filter(q => q.group !== "main" && q.group !== "insta");
+  const iq = Q.queues.find(q => q.group === "insta"), ni = $("#nInsta");
+  if(iq && ni){ ni.textContent = iq.run === "run" ? "● " + iq.waiting : iq.waiting; ni.className = "n" + (iq.errors ? " err" : ""); }
   $("#qMain").innerHTML = main.map(navItem).join("");
   $("#qMore").innerHTML = more.map(navItem).join("");
   $("#moreLbl").textContent = `Ещё (${more.length})`;
@@ -259,7 +261,8 @@ $("#gSearch").addEventListener("keydown", e => { if(e.key === "Enter"){ searchMo
 document.addEventListener("keydown", e => {
   const typing = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
   if(e.key === "Escape"){ const m = $$(".ov").pop(); if(m){ m.remove(); e.preventDefault(); } return; }
-  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" || (!typing && e.key === "/")){ e.preventDefault(); $("#gSearch").focus(); $("#gSearch").select(); return; }
+  // поиск — только Ctrl+K (по кнопке, а не по букве: работает и на русской раскладке); одиночные «/» и «?» не перехватываем
+  if((e.ctrlKey || e.metaKey) && (e.code === "KeyK" || e.key.toLowerCase() === "k")){ e.preventDefault(); $("#gSearch").focus(); $("#gSearch").select(); return; }
   if(!e.altKey || e.ctrlKey || typing) return;
   const d = e.code.startsWith("Digit") ? Number(e.code.slice(5)) : null;
   if(d === 0){ e.preventDefault(); go("home"); }

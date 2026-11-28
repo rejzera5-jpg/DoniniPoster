@@ -5,15 +5,35 @@ const DEFAULT_PORT = 8765;
 
 // все изменения состояния — строго по очереди (иначе шаги записи могут потеряться)
 let lock = Promise.resolve();
-function locked(fn) { const r = lock.then(fn, fn); lock = r.catch(() => {}); return r; }
+// одно зависшее действие (сайт/программа не ответили) не должно навсегда остановить всё расширение:
+// очередь действий отпускается максимум через 4 минуты
+const LOCK_MAX_MS = 240000;
+function locked(fn) {
+  const run = () => {
+    let tm;
+    const guard = new Promise((_, rej) => { tm = setTimeout(() => { log("⚠️ Действие расширения зависло больше 4 минут — пропускаю его, работаю дальше"); rej(new Error("зависло")); }, LOCK_MAX_MS); });
+    const work = Promise.resolve().then(fn);
+    work.then(() => clearTimeout(tm), () => clearTimeout(tm));  // сделано вовремя — таймер снимаем, предупреждения нет
+    return Promise.race([work, guard]);
+  };
+  const r = lock.then(run, run); lock = r.catch(() => {}); return r;
+}
 
 async function api(path, opts = {}) {
   const { port = DEFAULT_PORT } = await chrome.storage.local.get("port");
-  const r = await fetch(`http://127.0.0.1:${port}${path}`, {
-    method: opts.method || "GET",
-    headers: opts.body ? { "Content-Type": "application/json" } : {},
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
-  });
+  const ctl = new AbortController();
+  const tm = setTimeout(() => ctl.abort(), opts.timeout || 300000);
+  let r;
+  try {
+    r = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method: opts.method || "GET",
+      headers: opts.body ? { "Content-Type": "application/json" } : {},
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      signal: ctl.signal,
+    });
+  } catch (e) {
+    throw new Error(e && e.name === "AbortError" ? "программа не ответила за 5 минут" : (e && e.message) || String(e));
+  } finally { clearTimeout(tm); }
   if (!r.ok) {
     let msg = r.statusText;
     try { msg = (await r.json()).detail || msg; } catch (e) {}
@@ -113,6 +133,33 @@ async function loadPhotos(urls) {
   return out;
 }
 
+// ---------- режим «как телефон» (Instagram: сторис добавляются только с мобильной версии) ----------
+const MOBILE_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1";
+async function openMobileTab(url) {
+  const w = await chrome.windows.create({ url: "about:blank", focused: false, type: "normal", width: 430, height: 900 });
+  const tab = w.tabs[0];
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [tab.id % 100000 + 1],
+      addRules: [{ id: tab.id % 100000 + 1, priority: 1, condition: { tabIds: [tab.id], resourceTypes: ["main_frame", "sub_frame", "xmlhttprequest", "script", "other"] },
+        action: { type: "modifyHeaders", requestHeaders: [{ header: "User-Agent", operation: "set", value: MOBILE_UA }] } }],
+    });
+  } catch (e) { log("⚠️ Режим телефона: " + e.message); }
+  const u = url + (url.includes("#") ? "" : "#donini-mobile");
+  await chrome.tabs.update(tab.id, { url: u });
+  return { win: w, tab };
+}
+async function ensureMobileScript() {
+  try {
+    const have = await chrome.scripting.getRegisteredContentScripts({ ids: ["donini-mobile"] });
+    if (have.length) return;
+    await chrome.scripting.registerContentScripts([{ id: "donini-mobile", js: ["mobile.js"], matches: ["https://*.instagram.com/*"],
+      runAt: "document_start", world: "MAIN", allFrames: false }]);
+  } catch (e) {}
+}
+ensureMobileScript();
+chrome.tabs.onRemoved.addListener((tabId) => { chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [tabId % 100000 + 1] }).catch(() => {}); });
+
 // ---------- выставление товара ----------
 async function startProduct(pid, siteIds, reuseWinId) {
   const job = await api(`/api/ext/job?pid=${encodeURIComponent(pid)}&sites=${encodeURIComponent(siteIds.join(","))}`);
@@ -134,6 +181,14 @@ async function startProductOpen(job, jobs, win) {
   for (const s of job.sites) {
     const url = s.site.start_url;
     let tab;
+    if (s.site.mobile) {
+      tab = (await openMobileTab(url)).tab;
+      jobs[tab.id] = {
+        pid: job.product.id, code: job.product.code, site: s.site, ad: s.ad, photos: s.photos,
+        steps: s.site.steps || [], idx: 0, status: "running", started: Date.now(),
+      };
+      continue;
+    }
     if (ownWindow(s)) {
       let sw = null;
       if (sideWins[s.site.id]) { try { sw = await chrome.windows.get(sideWins[s.site.id]); } catch (e) { sw = null; } }
@@ -348,7 +403,15 @@ async function autoCheck() {
       a.editDur = Math.min(30000, Math.max(10000, a.editDur || 18000));
       a.editUntil = now + 2000 + Math.round(Math.random() * 2000);
     } else {
-      const left = pauseSeconds(await getPub());
+      const pub = await getPub();
+      let left = pauseSeconds(pub);
+      // своя пауза для отдельных сайтов [от, до] сек — если товар выставлялся только на такие сайты
+      const SITE_PAUSE = { milanuncios: [30, 40], vatera: [30, 40] };
+      const sids = cur.map(([, j]) => j.site && j.site.id).filter(Boolean);
+      if ((pub.mode === "auto" || pub.always) && sids.length && sids.every((id) => SITE_PAUSE[id])) {
+        const lo = Math.max(...sids.map((id) => SITE_PAUSE[id][0])), hi = Math.max(...sids.map((id) => SITE_PAUSE[id][1]));
+        left = Math.round(lo + Math.random() * (hi - lo));
+      }
       a.queueUntil = left ? now + left * 1000 : 0; a.editUntil = now + 5000;
       if (left) log(`⏳ Пауза ${fmtPause(left)} перед следующим товаром`);
     }
@@ -362,7 +425,10 @@ async function autoCheck() {
   // исправление начинаем, только если оно успеет закончиться до следующего товара очереди — очередь не задерживаем
   const editFits = !queueWait || Date.now() + Math.min(30000, a.editDur || 18000) + 2000 <= a.queueUntil;
   const busyNow = await busyProducts();
-  const fresh = (st.products || []).filter((p) => !(a.tried || []).includes(p.id) && !busyNow.has(p.id));
+  // товар, который в этом заходе уже пробовали: для авто-режима программы — снова через 20 минут, не больше 3 попыток
+  const RETRY_MS = 20 * 60 * 1000, now2 = Date.now();
+  const again = (p) => a.owner === "program" && a.triedAt && a.triedAt[p.id] && now2 - a.triedAt[p.id] > RETRY_MS && ((a.tries || {})[p.id] || 0) < 3;
+  const fresh = (st.products || []).filter((p) => (!(a.tried || []).includes(p.id) || again(p)) && !busyNow.has(p.id));
   const firstEdit = fresh.find((p) => p.edit);
   let next = null, nextSites = [];
   if (queueWait) {
@@ -383,6 +449,7 @@ async function autoCheck() {
   if (!next && queueWait) { scheduleAutoCheck(a.queueUntil - Date.now() + 200); return; }
   const oldTabs = cur.map(([tid]) => Number(tid));
   if (!next) {
+    if (a.owner === "program") { scheduleAutoCheck(60000); return; }  // включает и выключает программа
     await autoStop("очередь закончилась");
     return;
   }
@@ -394,6 +461,7 @@ async function autoCheck() {
   }
   a.lastEdit = !!next.edit;
   a.pid = next.id; a.tried = [...(a.tried || []), next.id].slice(-500); a.count = (a.count || 0) + 1;
+  a.triedAt = { ...(a.triedAt || {}), [next.id]: Date.now() }; a.tries = { ...(a.tries || {}), [next.id]: ((a.tries || {})[next.id] || 0) + 1 };
   a.startedAt = Date.now();
   await setAuto(a);
   const r = await startProduct(next.id, nextSites, a.winId);
@@ -444,14 +512,35 @@ chrome.tabs.onUpdated.addListener((tabId, info) => {
   const { jobs } = await getState();
   const j = jobs[tabId];
   if (j && j.status === "published_wait" && info.url !== j.publishUrl) {
-    await markDone(tabId, info.url);
+    // сайт перешёл на другую страницу — но это может быть страница ошибки («¡Uy, algo no ha salido bien!»):
+    // через несколько секунд проверяем текст страницы, и только потом отмечаем выставленным
+    j.status = "published_check"; await saveJobs(jobs);
+    setTimeout(() => locked(async () => {
+      const { jobs: j2 } = await getState();
+      const jj = j2[tabId];
+      if (!jj || jj.status !== "published_check") return;
+      let chk = null;
+      try { chk = await chrome.tabs.sendMessage(tabId, { type: "publishCheck" }, { frameId: 0 }); } catch (e) {}
+      if (chk && chk.failPage) {
+        const err = `сайт не создал объявление: «${chk.failPage}» (возможно, лимит объявлений на сайте) — попробую позже`;
+        log(`⚠️ ${jj.site.name}: товар ${jj.code} — ${err}`);
+        try { await api("/api/helper/fail", { method: "POST", body: { pid: jj.pid, site: jj.site.id, error: err } }); } catch (e) {}
+        jj.status = "error"; jj.error = err; await saveJobs(j2);
+        await statsAdd("errors", jj);
+        await productSummary(jj.pid);
+        scheduleAutoCheck(); scheduleBatchNext(tabId, 1500);
+        return;
+      }
+      jj.status = "published_wait"; await saveJobs(j2);
+      await markDone(tabId, info.url);
+    }), 5000);
   }
   });
 });
 chrome.tabs.onRemoved.addListener((tabId) => locked(async () => {
   const { jobs, recs } = await getState();
   if (jobs[tabId]) {
-    if (jobs[tabId].status === "published_wait") await markDone(tabId, jobs[tabId].publishUrl);
+    if (["published_wait", "published_check"].includes(jobs[tabId].status)) await markDone(tabId, jobs[tabId].publishUrl);
     const { jobs: j2 } = await getState();
     delete j2[tabId];
     await saveJobs(j2);
@@ -467,8 +556,11 @@ async function startRecording(siteId, line) {
   const sample = await api(`/api/ext/sample?site=${encodeURIComponent(siteId)}&line=${encodeURIComponent(line || "default")}`);
   // окно программы — отдельное приложение, поэтому окно Chrome для записи выводим на передний план
   let tab;
-  try { tab = await chrome.tabs.create({ url: sample.site.start_url, active: true }); }
-  catch (e) { const w = await chrome.windows.create({ url: sample.site.start_url, focused: true, state: "maximized" }); tab = w.tabs[0]; }
+  if (sample.site.mobile) { tab = (await openMobileTab(sample.site.start_url)).tab; }
+  else {
+    try { tab = await chrome.tabs.create({ url: sample.site.start_url, active: true }); }
+    catch (e) { const w = await chrome.windows.create({ url: sample.site.start_url, focused: true, state: "maximized" }); tab = w.tabs[0]; }
+  }
   try { await chrome.windows.update(tab.windowId, { focused: true, drawAttention: true }); } catch (e) {}
   const { recs } = await getState();
   recs[tab.id] = {
@@ -481,7 +573,7 @@ async function startRecording(siteId, line) {
   return { ok: true };
 }
 
-const PUBLISH_WORDS = /zveřejn|opublikuj|veröffentlich|anzeige aufgeben|plaats (je )?advertentie|plaatsen|predaj oglas|objavi oglas|подать объявление|опубликовать|feladás|hirdetés feladása|publicar|publică|publish|dodaj ogłoszenie/i;
+const PUBLISH_WORDS = /udostępnij|partajeaz|partajează|compartir|teilen|share|twoja relacja|dodaj do relacji|your story|tu historia|deine story|povestea ta|zveřejn|opublikuj|veröffentlich|anzeige aufgeben|plaats (je )?advertentie|plaatsen|predaj oglas|objavi oglas|подать объявление|опубликовать|feladás|hirdetés feladása|publicar|publică|publish|dodaj ogłoszenie/i;
 
 async function recAddStep(tabId, step, frameUrl) {
   const { recs } = await getState();
@@ -769,6 +861,8 @@ const onMsg = (msg, sender, reply) => {
         if (jobs[tabId]) {
           // keep: пропуск из-за ошибки в режиме «без меня» — в программе сайт остаётся «ждёт», чтобы выставить потом
           if (!msg.keep) { try { await api("/api/helper/skip", { method: "POST", body: { pid: jobs[tabId].pid, site: jobs[tabId].site.id } }); } catch (e) {} }
+          // не вышло в режиме «без меня» — в программе сайт помечается ошибкой с причиной (видно красным, «Повторить»)
+          else { try { await api("/api/helper/fail", { method: "POST", body: { pid: jobs[tabId].pid, site: jobs[tabId].site.id, error: msg.error || "" } }); } catch (e) {} }
           jobs[tabId].status = "skipped"; await saveJobs(jobs);
           await productSummary(jobs[tabId].pid);
         }
@@ -777,6 +871,7 @@ const onMsg = (msg, sender, reply) => {
         return { ok: true };
       case "stepTime":
         log(`⏱ ${jobs[tabId] ? jobs[tabId].site.name : ""}: ${msg.text}`); return { ok: true };
+      case "diag": try { await api("/api/ext/diag_dump", { method: "POST", body: msg }); } catch (e) {} return { ok: true };
       case "stepError":
         if (!msg.soft) await statsAdd("errors", jobs[tabId]);
         log(`⚠️ ${jobs[tabId] ? jobs[tabId].site.name : ""}: ${msg.text}`); return { ok: true };
