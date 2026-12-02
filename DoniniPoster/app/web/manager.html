@@ -1,15 +1,17 @@
-<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style>
-<script>
-/* Тема как в окне 6.0 (кнопка луны в программе): светлая или тёмная */
-(function(){ var t; try{ t = localStorage.getItem("v6theme"); }catch(e){}
-  if(t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  document.documentElement.dataset.theme = t;
-  addEventListener("storage", function(e){ if(e.key === "v6theme" && e.newValue) document.documentElement.dataset.theme = e.newValue; });
-})();
-</script></head><body>
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#17130f;color:#f1e9dd}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style>
+<style>
+  /* Donini Poster: Manager в оформлении программы (тёмная тема окна программы) */
+  :root, :root[data-theme="dark"], :root[data-theme="light"], :root:not([data-theme="light"]){
+    --bg:#121014 !important; --surface:#1d1a21 !important; --surface-2:#26222b !important; --text:#efe9e2 !important;
+    --muted:#9d948a !important; --border:#332e39 !important; --accent:#d18b56 !important; --accent-ink:#1c1108 !important;
+    --accent-soft:#3a2a1d !important; --ok:#6ec98a !important; --focus:#d18b56 !important;
+  }
+  body{ font-family:"Segoe UI", system-ui, sans-serif !important; }
+</style></head><body>
 <script>
 /* Donini Poster: Manager внутри программы — тёмная тема, шаблоны и правки берутся из программы и сохраняются в неё */
 (function(){
+  document.documentElement.dataset.theme = "dark";
   // Источник правды — программа: при каждом открытии берём шаблоны и правки из неё (а не старую копию браузера),
   // а при сохранении сообщаем, с какой версии начинали — устаревшую программа не примет
   var rev = "";
@@ -753,35 +755,73 @@
     text-align: center;
   }
 </style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Work+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
 
-<div class="mlay">
-<aside class="mside">
-  <div class="mhead">
-    <h1>Donini Manager</h1>
-    <p class="lede">Готовые тексты для ручной выставки: впишите бренд, размер, код и цену, тексты по странам соберутся справа.</p>
+<div class="top-right-bar">
+  <div class="currency-toggle-wrap">
+    <button type="button" id="currencyToggleBtn" class="currency-toggle-btn" title="Курс злотого к евро, форинту, лею и кроне">
+      <span aria-hidden="true">💱</span> Курс
+    </button>
+    <div class="currency-dropdown-panel hidden" id="currencyDropdownPanel">
+      <h2>Курс злотого (PLN)</h2>
+      <div class="currency-amount-row">
+        <span>PLN</span>
+        <input type="number" id="currencyAmountInput" value="100" min="0" step="any" inputmode="decimal">
+      </div>
+      <div class="currency-rows" id="currencyRows"></div>
+      <p class="currency-note">Хорватия, Австрия, Греция и Бельгия — евро, курс тот же, что и в строке EUR.</p>
+      <p class="currency-note" id="currencyAsOf">Курсы зафиксированы на дату обновления и не меняются в реальном времени.</p>
+    </div>
   </div>
 
-  <div class="mbox">
-    <div class="mbox-h"><span>1. Шаблон товара</span>
-      <button class="btn-ghost sm" id="addCustomType" type="button">+ Свой шаблон</button></div>
+  <button type="button" id="shareToggleBtn" class="share-toggle-btn" title="Поделиться шаблонами и рабочим местом с коллегами">
+    <span aria-hidden="true">⇄</span> Поделиться
+  </button>
+</div>
+
+<main>
+  <div>
+    <h1>Donini Manager</h1>
+  </div>
+
+  <div class="toolbar-row">
     <div class="type-select-wrap">
-      <button type="button" id="typeDropdownBtn" class="type-dropdown-btn" hidden>
+      <button type="button" id="typeDropdownBtn" class="type-dropdown-btn">
         <span class="type-dropdown-caption">Шаблон</span>
         <span id="typeDropdownLabel">Сумки</span>
         <span class="chevron">▾</span>
       </button>
       <div class="type-dropdown-panel hidden" id="typeDropdownPanel">
+        <div class="results-head" style="margin-bottom: 10px;">
+          <h2 style="font-size: 14px;">Шаблон товара</h2>
+          <button class="btn-ghost" id="addCustomType" type="button" style="font-size:12px; padding:5px 10px;">+ Свой шаблон</button>
+        </div>
         <div id="typeChips" class="type-chip-row"></div>
         <div id="customTypeActions" class="custom-type-actions hidden">
-          <button class="btn-ghost sm" id="saveCustomType" type="button">Сохранить изменения в шаблон</button>
-          <button class="btn-ghost sm btn-danger" id="deleteCustomType" type="button">Удалить шаблон</button>
+          <button class="btn-ghost" id="saveCustomType" type="button" style="font-size:12px;">Сохранить изменения в шаблон</button>
+          <button class="btn-ghost btn-danger" id="deleteCustomType" type="button" style="font-size:12px;">Удалить шаблон</button>
         </div>
+      </div>
+    </div>
+
+    <div class="type-select-wrap">
+      <button type="button" id="infoDropdownBtn" class="type-dropdown-btn">
+        <span aria-hidden="true">ⓘ</span>
+        <span>Как пользоваться</span>
+        <span class="chevron">▾</span>
+      </button>
+      <div class="type-dropdown-panel hidden" id="infoDropdownPanel">
+        <p>Введите бренд, размер и код — ниже сразу соберутся готовые описания под все включённые страны. Название и описание в каждой карточке можно поправить вручную перед копированием.</p>
+        <p>Карточки можно перетаскивать мышкой за значок ⠿ в углу — расставь их в том порядке, в котором у тебя открыты вкладки сайтов.</p>
+        <p><strong>Горячие клавиши:</strong> наведи курсор на карточку страны (без клика в поле) и нажми <kbd>1</kbd> — скопировать всё одним куском, <kbd>2</kbd> — только название, <kbd>3</kbd> — только описание. Скопированные карточки помечаются галочкой ✓.</p>
+        <p><strong>Скопировать всё сразу для всех сайтов:</strong> кнопка «Скопировать все страны» копирует тексты всех включённых стран одним куском, с пометкой языка у каждого блока. Если на сайте установлен скрипт-вставка (userscript), он сам найдёт в этом общем блоке нужный язык для текущего сайта — не нужно возвращаться сюда и копировать по одной стране.</p>
+        <p><strong>Цена:</strong> введите цену в злотых в поле «Цена (PLN)» наверху и нажмите «Сгенерировать» — под каждой страной появится готовая цена, уже переведённая в её валюту (евро, форинты, кроны, леи) и округлённая по «красивым» окончаниям: EUR/RON/PLN — на ...9 (159, 849, 699), CZK — на ...90 (3890), HUF — на ...990 (57990). Она копируется вместе с названием и описанием и вставляется скрипт-вставкой в поле цены на сайте отдельно от текста — руками сумму вписывать не нужно.</p>
       </div>
     </div>
   </div>
 
-  <form class="mbox controls" id="form">
-    <div class="mbox-h"><span>2. Товар</span></div>
+  <form class="panel controls" id="form">
     <div class="field">
       <label for="brand">Бренд</label>
       <input id="brand" type="text" value="" placeholder="необязательно" autocomplete="off">
@@ -790,71 +830,31 @@
       <label for="size">Размер</label>
       <input id="size" type="text" value="21*14\26*16\30*19 cm" autocomplete="off">
     </div>
-    <div class="frow">
-      <div class="field">
-        <label for="code">Код</label>
-        <div style="display:flex; gap:6px;">
-          <input id="code" type="text" value="" placeholder="83278" autocomplete="off" style="flex:1; min-width:0;">
-          <button type="button" id="codePlusOne" class="btn-ghost" title="Прибавить 1 к номеру в конце кода (например, 83278 → 83279)" style="flex-shrink:0; padding:0 12px;">+1</button>
-        </div>
-      </div>
-      <div class="field">
-        <label for="priceZl">Цена (PLN)</label>
-        <input id="priceZl" type="text" value="" placeholder="699" autocomplete="off" inputmode="decimal">
+    <div class="field">
+      <label for="code">Код</label>
+      <div style="display:flex; gap:6px;">
+        <input id="code" type="text" value="" placeholder="83278" autocomplete="off" style="flex:1; min-width:0;">
+        <button type="button" id="codePlusOne" class="btn-ghost" title="Прибавить 1 к номеру в конце кода (например, 83278 → 83279)" style="flex-shrink:0; padding:0 12px;">+1</button>
       </div>
     </div>
-    <button type="submit" class="btn-primary">Собрать тексты</button>
+    <div class="field">
+      <label for="priceZl">Цена (PLN)</label>
+      <input id="priceZl" type="text" value="" placeholder="699" autocomplete="off" inputmode="decimal">
+    </div>
+    <button type="submit" class="btn-primary">Сгенерировать</button>
   </form>
 
-  <section class="mbox">
-    <div class="mbox-h"><span>3. Страны</span>
-      <span><button class="btn-ghost sm" id="langsAll" type="button">Все</button>
-      <button class="btn-ghost sm" id="langsNone" type="button">Ни одной</button></span></div>
-    <div id="langChips" class="mchips"></div>
+
+  <section class="panel">
+    <div class="results-head" style="margin-bottom: 10px;">
+      <h2 style="font-size: 15px;">Какие страны показывать</h2>
+      <div style="display:flex; gap:8px;">
+        <button class="btn-ghost" id="langsAll" type="button" style="font-size:12px; padding:5px 10px;">Все</button>
+        <button class="btn-ghost" id="langsNone" type="button" style="font-size:12px; padding:5px 10px;">Ни одной</button>
+      </div>
+    </div>
+    <div id="langChips" style="display:flex; flex-wrap:wrap; gap:8px;"></div>
   </section>
-
-  <div class="mtools top-right-bar">
-    <div class="currency-toggle-wrap">
-      <button type="button" id="currencyToggleBtn" class="currency-toggle-btn" title="Курс злотого к евро, форинту, лею и кроне">
-        <span aria-hidden="true">💱</span> Курс злотого
-      </button>
-      <div class="currency-dropdown-panel hidden" id="currencyDropdownPanel">
-        <h2>Курс злотого (PLN)</h2>
-        <div class="currency-amount-row">
-          <span>PLN</span>
-          <input type="number" id="currencyAmountInput" value="100" min="0" step="any" inputmode="decimal">
-        </div>
-        <div class="currency-rows" id="currencyRows"></div>
-        <p class="currency-note">Хорватия, Австрия, Греция и Бельгия — евро, курс тот же, что и в строке EUR.</p>
-        <p class="currency-note" id="currencyAsOf">Курсы зафиксированы на дату обновления и не меняются в реальном времени.</p>
-      </div>
-    </div>
-    <button type="button" id="shareToggleBtn" class="share-toggle-btn currency-toggle-btn" title="Поделиться шаблонами и рабочим местом с коллегами">
-      <span aria-hidden="true">⇄</span> Поделиться
-    </button>
-    <div class="type-select-wrap">
-      <button type="button" id="infoDropdownBtn" class="type-dropdown-btn currency-toggle-btn">
-        <span aria-hidden="true">ⓘ</span>
-        <span>Как пользоваться</span>
-      </button>
-      <div class="type-dropdown-panel hidden" id="infoDropdownPanel">
-        <p>Введите бренд, размер и код — справа сразу соберутся готовые описания под все включённые страны. Название и описание в каждой карточке можно поправить вручную перед копированием: правка сохранится в шаблон и попадёт в программу.</p>
-        <p>Карточки можно перетаскивать мышкой за значок ⠿ в углу — расставьте их в том порядке, в котором у вас открыты вкладки сайтов.</p>
-        <p><strong>Горячие клавиши:</strong> наведите курсор на карточку страны (без клика в поле) и нажмите <kbd>1</kbd> — скопировать всё одним куском, <kbd>2</kbd> — только название, <kbd>3</kbd> — только описание. Скопированные карточки помечаются галочкой ✓.</p>
-        <p><strong>Скопировать все страны</strong> копирует тексты всех включённых стран одним куском, с пометкой языка у каждого блока. Скрипт-вставка на сайте сам найдёт нужный язык.</p>
-        <p><strong>Цена:</strong> впишите цену в злотых — под каждой страной появится цена в её валюте, округлённая по «красивым» окончаниям: EUR/RON/PLN — на ...9, CZK — на ...90, HUF — на ...990.</p>
-      </div>
-    </div>
-  </div>
-</aside>
-
-<main>
-  <div class="mres-head">
-    <div class="results-head">
-      <h2>Готовые тексты</h2>
-      <button class="btn-primary" id="copyAll">Скопировать все страны</button>
-    </div>
-  </div>
 
   <div class="nav-bar" id="navBar">
     <div class="nav-links" id="navLinks"></div>
@@ -864,74 +864,15 @@
       <button class="btn-ghost" id="expandAll" type="button">Развернуть все</button>
     </div>
   </div>
+  <section>
+    <div class="results-head">
+      <h2>Готовые описания</h2>
+      <button class="btn-ghost" id="copyAll">Скопировать все страны</button>
+    </div>
+  </section>
 
   <div class="grid" id="grid"></div>
 </main>
-</div>
-
-<style>
-  /* ===== Donini Manager 6.0: цвета окна 6.0 и раскладка «слева настройки, справа тексты» ===== */
-  :root, :root[data-theme="light"]{
-    --bg:#F3F4F6; --surface:#FFFFFF; --surface-2:#F3F4F6; --text:#1D232E; --muted:#5B6474; --border:#E2E5EA;
-    --accent:#17795E; --accent-ink:#FFFFFF; --accent-soft:#E3F2EC; --ok:#17795E; --focus:#17795E; --err:#C2413A;
-    --mono: ui-monospace, Consolas, monospace; --shadow:0 1px 2px rgba(20,24,32,.05);
-  }
-  :root[data-theme="dark"]{
-    --bg:#13161C; --surface:#1A1E26; --surface-2:#20252F; --text:#E6E9EF; --muted:#A3ABBA; --border:#2A303B;
-    --accent:#3DB48A; --accent-ink:#0D2219; --accent-soft:#173A2E; --ok:#3DB48A; --focus:#3DB48A; --err:#E46A62; --shadow:none;
-  }
-  :root{ color-scheme: light; } :root[data-theme="dark"]{ color-scheme: dark; }
-  body{ font:14px "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; padding:0; display:block; margin:0; }
-  h1{ font-family:inherit; font-size:20px; font-weight:650; letter-spacing:0; margin:0 0 4px; }
-  .lede{ font-size:12.5px; line-height:1.45; }
-  .mlay{ display:grid; grid-template-columns:330px minmax(0,1fr); min-height:100vh; }
-  .mside{ position:sticky; top:0; height:100vh; overflow:auto; background:var(--surface); border-right:1px solid var(--border);
-    padding:18px 16px 30px; display:flex; flex-direction:column; gap:14px; }
-  .mlay > main{ max-width:none; padding:18px 22px 40px; gap:14px; margin:0; }
-  .mbox{ display:flex; flex-direction:column; gap:10px; padding:0; border:0; background:none; }
-  .mbox-h{ display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
-  .mbox-h span:last-child{ display:flex; gap:6px; text-transform:none; letter-spacing:0; }
-  .btn-ghost.sm{ font-size:12px; padding:4px 10px; }
-  form.controls{ display:flex; flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:10px; padding:14px 0 0; border-top:1px solid var(--border); border-radius:0; background:none; }
-  form.controls .field{ flex:none; min-width:0; gap:4px; }
-  .field label{ font-size:11.5px; }
-  .mside > section.mbox{ border-top:1px solid var(--border); padding-top:14px; }
-  .frow{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .field input{ height:36px; border-radius:8px; }
-  .btn-primary{ border-radius:8px; height:36px; }
-  /* список шаблонов — всегда открыт в колонке слева */
-  .mside .type-select-wrap{ position:relative; }
-  #typeDropdownPanel{ display:block !important; position:static; opacity:1; transform:none; pointer-events:auto; width:auto;
-    box-shadow:none; border:0; padding:0; background:none; }
-  .type-chip-row{ display:flex; flex-direction:column; gap:2px; max-height:220px; overflow:auto; border:1px solid var(--border); border-radius:10px; padding:4px; }
-  h2, .results-head h2{ font-family:inherit; }
-  .type-chip-row .lang-chip{ width:100%; justify-content:flex-start; border-radius:7px; border-color:transparent; background:none; padding:5px 9px; flex:none; }
-  .type-chip-row .lang-chip:hover{ background:var(--surface-2); }
-  .type-chip-row .lang-chip.active{ background:var(--accent-soft); color:var(--accent); box-shadow:inset 3px 0 0 var(--accent); }
-  .custom-type-actions{ margin-top:6px; }
-  .mchips{ display:flex; flex-wrap:wrap; gap:6px; }
-  .mchips .lang-chip{ font-size:12.5px; padding:4px 10px; }
-  /* курс, поделиться, помощь — внизу колонки */
-  .mtools.top-right-bar{ position:static; display:flex; flex-wrap:wrap; gap:6px; border-top:1px solid var(--border); padding-top:14px; margin-top:auto; }
-  .mtools .currency-toggle-btn{ font-size:12.5px; padding:6px 10px; border-radius:8px; }
-  .mtools .currency-dropdown-panel, .mtools #infoDropdownPanel{ top:auto; bottom:calc(100% + 8px); left:0; right:auto; width:300px; }
-  .mtools .type-select-wrap{ position:relative; }
-  /* справа: тексты */
-  .mres-head .results-head{ margin:0; }
-  .mres-head h2{ font-size:18px; }
-  .nav-bar{ top:0; border-radius:10px; background:var(--surface); box-shadow:var(--shadow); }
-  .grid{ grid-template-columns:repeat(auto-fill, minmax(380px, 1fr)); gap:12px; }
-  .card{ border-radius:12px; box-shadow:var(--shadow); }
-  .panel{ border-radius:12px; }
-  .copy-btn, .copy-both, .btn-ghost{ border-radius:8px; }
-  .lang-chip.active{ background:var(--accent-soft); border-color:var(--accent); color:var(--accent); }
-  @media (max-width: 900px){
-    .mlay{ grid-template-columns:1fr; }
-    .mside{ position:static; height:auto; border-right:0; border-bottom:1px solid var(--border); }
-    .mtools .currency-dropdown-panel, .mtools #infoDropdownPanel{ top:calc(100% + 8px); bottom:auto; }
-  }
-</style>
-
 
 <div class="share-drawer-overlay hidden" id="shareDrawerOverlay">
   <aside class="share-drawer" id="shareDrawer">
