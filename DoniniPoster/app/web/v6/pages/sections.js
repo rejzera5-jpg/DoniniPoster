@@ -2,7 +2,7 @@
 // Переписать раздел: заменить legacy/tabs на render(el) в своём файле pages/<раздел>.js.
 
 App.page({id: "queues", title: "Очереди", icon: "layers", order: 2,
-  badge: Q => ({n: Q.queues.reduce((a, q) => a + q.errors, 0), err: true}),
+  badge: Q => ({n: Q.queues.filter(q => q.group !== "insta").reduce((a, q) => a + q.waiting, 0)}),  // сколько товаров ждут во всех очередях
   render(el){ el.innerHTML = `<h1>Очереди</h1><div class="small muted" style="margin:4px 0 12px">Все очереди, их сайты и кнопки Старт / Пауза / Стоп. Нажмите на название, чтобы открыть очередь.</div>${queuesPanel()}`;
     el.onclick = e => { const b = e.target.closest("[data-h]"); if(b) homeAction(b); }; },
   refresh(el){ const s = $(".q5", el); if(s) s.outerHTML = queuesPanel(); },

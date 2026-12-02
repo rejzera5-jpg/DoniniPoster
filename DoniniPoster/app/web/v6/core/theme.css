@@ -36,6 +36,7 @@ aside{background:var(--side);color:var(--side-ink);display:flex;flex-direction:c
 .nav.on{background:var(--side-on);color:#fff;box-shadow:inset 3px 0 0 var(--acc)}
 .nav .n{margin-left:auto;font-size:12px;color:var(--side-dim);font-variant-numeric:tabular-nums}
 .nav .n.err{color:#fff;background:var(--err);border-radius:9px;padding:0 6px}
+.nav .n .edot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--err);margin-right:5px;vertical-align:middle}
 .subq{padding-left:16px;display:flex;flex-direction:column;gap:1px;margin-bottom:4px}
 .subq .nav{padding:5px 10px;font-size:13px}
 .side-gap{flex:1}
