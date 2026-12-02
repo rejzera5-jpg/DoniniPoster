@@ -53,10 +53,22 @@ def prepare(product, max_side=1600, limit=None):
         km = product.get("kept_map") or {}
         photos = [km[x] for x in product.get("photos") or [] if x in km and Path(km[x]).exists()] \
             or [p for p in product["kept"] if Path(p).exists()]
+    # таблица размеров костюмов (zz_size_chart.jpg) — всегда 8-м фото (если фото меньше — последним)
+    chart = [p for p in photos if Path(p).name.lower().startswith("zz_size_chart")]
+    if chart:
+        photos = [p for p in photos if p not in chart]
+        chart = chart[:1]
+        if limit == 1:
+            photos, chart = photos[:1], []  # одно фото — только товар
+        elif limit:
+            limit -= 1  # место для таблицы
     if limit and len(photos) > limit:
         # фото больше, чем принимает сайт: последнее (обычно «вид внутри») важно — оставляем его,
         # а пропускаем те, что перед ним (при 9 фото и лимите 8 пропадёт 8-е)
-        photos = photos[:limit - 1] + [photos[-1]] if limit > 1 else photos[:1]
+        photos = photos[:limit - 1] + [photos[-1]] if limit > 1 else photos[:max(limit, 0)]
+    if chart:
+        pos = 7 if not limit or limit >= 8 else limit  # 8-е место; при малом лимите — последним
+        photos = photos[:pos] + chart + photos[pos:]
     import hashlib
     for i, src in enumerate(photos, 1):
         try:
