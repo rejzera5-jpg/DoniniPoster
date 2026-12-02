@@ -229,9 +229,9 @@ const Legacy = {
     if(this.frames[src]) return this.frames[src];
     const f = document.createElement("iframe"); f.className = "legacy"; f.src = src;
     f.addEventListener("load", () => {
+      if(src.startsWith("/manager")) return;  // Manager — своя страница: прятать в нём нечего (иначе пропадали его колонки и «Поделиться»)
       try{ const d = f.contentDocument, s = d.createElement("style");
         s.textContent = "aside{display:none!important} body{grid-template-columns:1fr!important}"; d.head.appendChild(s);
-        if(src.startsWith("/manager")) return;  // у Manager свой вид — тему окна 5.0 к нему не применяем
         const l = d.createElement("link"); l.rel = "stylesheet"; l.href = "/v6/core/legacy-theme.css"; d.head.appendChild(l);
         d.documentElement.dataset.theme = document.documentElement.dataset.theme; }catch(e){}
     });
