@@ -13,6 +13,7 @@ function homeIssues(Q){
   if(Q.manual_auto) out.push({t: "Выставление запущено кнопкой расширения", s: (Q.auto && Q.auto.lineName) || "в браузере", btn: b("Остановить его", 'data-h="stopManual"')});
   for(const q of App.boards()){
     if(q.errors) out.push({e: 1, t: `${q.name}: ошибка у ${q.errors} товаров`, s: "Можно отправить их снова", btn: b("Повторить ошибки", `data-h="retry" data-id="${q.id}"`, "go") + b("Посмотреть", `data-go="queue" data-p="${q.id}"`)});
+    if(q.noprice) out.push({e: 1, t: `${q.name}: ${q.noprice} товаров без цены`, s: "На доски не пойдут — впишите «Цену по умолчанию» в настройках очереди", btn: b("Указать цену", `data-go="queue" data-p="${q.id}"`, "go")});
     if(q.waiting && !q.sites.length) out.push({t: `${q.name}: не выбраны сайты`, s: `${q.waiting} товаров ждут`, btn: b("Выбрать сайты", `data-go="queue" data-p="${q.id}"`)});
     const miss = q.sites.map(id => App.site(id)).filter(s => s && s.type !== "plugin" && !s.scenarios[q.id] && !s.scenarios.default);
     if(miss.length && q.waiting) out.push({t: `${q.name}: нет сценария для ${miss.map(s => s.name).join(", ")}`, s: "Туда товары не пойдут, пока не записать", btn: miss.map(s => b(miss.length > 1 ? `Записать: ${esc(s.name)}` : "Записать сценарий", `data-h="rec" data-id="${q.id}" data-s="${s.id}"`)).join("")});

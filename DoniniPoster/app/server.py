@@ -19,6 +19,7 @@ WEB = Path(__file__).parent / "web"
 
 ALL_BAD = "Все фото недокачанные (файлы обрезаны — размытые/пустые). Скачайте фото этого товара заново или выберите фото в карточке 🗂"
 NO_PRICE = "Нет цены — впишите цену в очереди (без цены OLX и другие доски не дают выставить)"
+_noprice_logged = set()  # товары без цены, о которых уже написали в журнал (чтобы не писать каждые несколько секунд)
 
 
 def create_app(engine):
@@ -688,6 +689,7 @@ def create_app(engine):
         today = str(__import__("datetime").date.today())
         waiting = sum(1 for p in active if not p["sites"] or any(st.get("status") in ("pending", "running") for st in sts(p)))
         errors = sum(1 for p in active if any(st.get("status") == "error" for st in sts(p)))
+        noprice = 0 if (site_q or l.get("no_price")) else sum(1 for p in active if not float(p.get("price") or 0) > 0)
         done_today = sum(1 for p in prods for st in sts(p)
                          if st.get("status") == "done" and str(st.get("at") or "").startswith(today))
         run = C.line_run(l)
@@ -700,7 +702,7 @@ def create_app(engine):
             working = run == "run" and bool(a and a.get("owner") == "program")
             status = ""
         return {"id": l["id"], "name": l["name"], "group": l.get("group") or ("main" if l["name"] in C.MAIN_QUEUES else "more"), "no_price": bool(l.get("no_price")),
-                "run": run, "working": working, "status": status, "waiting": waiting, "errors": errors,
+                "run": run, "working": working, "status": status, "waiting": waiting, "errors": errors, "noprice": noprice,
                 "done_today": done_today, "total": len(active), "sites": l.get("sites", []), "folder": l.get("folder", ""),
                 "template": l.get("template", ""), "default_price": l.get("default_price", 0),
                 "default_size": l.get("default_size", ""), "woo_template": l.get("woo_template", ""),
@@ -899,6 +901,12 @@ def create_app(engine):
                 ln["default_price"] = float(str(d["default_price"] or 0).replace(",", "."))
             except ValueError:
                 raise HTTPException(400, "Цена — это число")
+            if ln["default_price"] > 0:  # товарам очереди без цены — эта цена, и они сразу идут дальше
+                for p in engine.state["products"].values():
+                    if p.get("line") == lid and p["status"] != "archived" and not float(p.get("price") or 0) > 0:
+                        p["price"] = ln["default_price"]
+                        _price_ok(p)
+                engine.save()
         if "sites" in d and lid != "site":
             known = {s["id"] for s in C.load_sites()}
             keep_site = "doninisklep" in ln.get("sites", [])
@@ -2774,12 +2782,17 @@ def create_app(engine):
                         noprice.append(p.get("code"))
                 continue
             if not edit_only and not float(p.get("price") or 0) > 0 and p.get("line") not in no_price_lines:
-                # без цены доски не дают выставить (OLX прячет доставку) — не открываем, сразу видно, что не так
+                # без цены доски не дают выставить (OLX прячет доставку) — не открываем. Ошибку НЕ ставим:
+                # товар остаётся в «Ждут» своей очереди (раньше уходил в «Ошибки» и казалось, что переехал в «Мой сайт»),
+                # а на главной — «впишите цену»
                 for sid in pend:
                     st = p["sites"][sid]
-                    if st.get("error") != NO_PRICE:
-                        st.update(status="error", error=NO_PRICE)
-                        noprice.append(p.get("code"))
+                    if st.get("error") == NO_PRICE:
+                        st.update(status="pending", error=None)
+                        noprice.append(None)
+                if p["id"] not in _noprice_logged:
+                    _noprice_logged.add(p["id"])
+                    noprice.append(p.get("code"))
                 continue
             line = p["line"]
             prods.append({"id": p["id"], "code": p["code"], "name": p["name"], "size": p.get("size", ""), "line": line,
@@ -2823,7 +2836,7 @@ def create_app(engine):
             noprice = [x for x in noprice if x]
         if noprice:
             codes = sorted(set(noprice))
-            engine.log(f"⚠️ Не выставляются (нет цены или все фото недокачанные): {', '.join(codes[:10])}{' …' if len(codes) > 10 else ''} — причина видна у товара в очереди")
+            engine.log(f"⚠️ Не выставляются (нет цены — впишите цену в очереди — или все фото недокачанные): {', '.join(codes[:10])}{' …' if len(codes) > 10 else ''}")
         in_lines = {sid for l in engine.cfg["lines"] for sid in l.get("sites", [])}
         missing = [s["name"] for s in sites if s["id"] not in in_lines]
         disabled = [s["name"] for s in C.load_sites() if s.get("type") in ("ext", "manual") and not s.get("enabled")]
