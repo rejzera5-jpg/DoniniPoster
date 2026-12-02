@@ -235,6 +235,14 @@ const FINISHED = ["done", "skipped", "error"];
 // owner: "program" — авто-режим включён кнопкой «Старт» в окне программы (программа сама решает, какие очереди идут);
 // mix — несколько очередей вперемешку: следующий товар берётся по порядку, который даёт программа
 async function autoStart(pid, sites, line, lineName, allSites, owner, mix) {
+  if (owner === "program" && mix) {
+    // запуск из программы: каждый сайт — свой конвейер, сайты работают одновременно (см. lanesCheck)
+    await setAuto({ on: true, sites: allSites && allSites.length ? allSites : sites, lanes: {}, pid: "", count: 0, started: Date.now(), line: "", lineName: lineName || "", owner, mix: true });
+    await statsReset("выставлять подряд" + (lineName ? ` (${lineName})` : ""));
+    log("▶ Авто-режим: каждый сайт выставляет сам, все сайты одновременно" + (lineName ? ` — ${lineName}` : ""));
+    scheduleAutoCheck(300);
+    return { ok: true };
+  }
   const r = await startProduct(pid, sites);  // первый товар — только на его сайты, где он ещё не выставлен
   if (!r || !r.ok) return r;
   await setAuto({ on: true, sites: allSites && allSites.length ? allSites : sites, pid, winId: r.winId, tried: [pid], count: 1, started: Date.now(), line: line || "", lineName: lineName || "", owner: owner || "", mix: !!mix });
@@ -386,6 +394,7 @@ async function batchNext(tabId) {
 async function autoCheck() {
   const a = await getAuto();
   if (!a || !a.on) return;
+  if (a.lanes) return lanesCheck(a);
   const { jobs } = await getState();
   const cur = Object.entries(jobs).filter(([, j]) => j.pid === a.pid);
   if (cur.some(([, j]) => !FINISHED.includes(j.status))) return; // ещё не всё сделано
@@ -468,6 +477,65 @@ async function autoCheck() {
   if (r && r.winId) { a.winId = r.winId; await setAuto(a); }
   // старые вкладки закрываем после открытия новых (окно не закроется)
   for (const t of oldTabs) { try { await chrome.tabs.remove(t); } catch (e) {} }
+}
+
+// ---------- СВОЙ КОНВЕЙЕР У КАЖДОГО САЙТА (запуск из программы) ----------
+// Каждый сайт сам берёт следующий товар из запущенных очередей, у каждого своя вкладка и своя пауза.
+// Сайты не ждут друг друга: OLX выставляет сумки, Vatera в это же время — кошельки.
+// Один товар на одном сайте дважды одновременно не открывается. Порядок товаров (очереди вперемешку) — от программы.
+async function lanesCheck(a) {
+  const { jobs } = await getState();
+  let st;
+  try { st = await api("/api/ext/state?run=1"); } catch (e) { scheduleAutoCheck(15000); return; }
+  const pub = await getPub();
+  const SITE_PAUSE = { milanuncios: [30, 40], vatera: [30, 40] };
+  const RETRY_MS = 20 * 60 * 1000, now = Date.now();
+  const prods = st.products || [];
+  const nm = (id) => ((st.sites || []).find((x) => x.id === id) || {}).name || id;
+  const open = Object.entries(jobs).filter(([, j]) => j && !j.batch && j.site);
+  const busy = new Set(open.filter(([, j]) => !FINISHED.includes(j.status)).map(([, j]) => j.pid + "|" + j.site.id));
+  const sites = a.sites && a.sites.length ? a.sites : [...new Set(prods.flatMap((p) => p.sites.map((x) => x.id)))];
+  let wake = 60000;
+  for (const sid of sites) {
+    const L = a.lanes[sid] || (a.lanes[sid] = { tried: [], triedAt: {}, tries: {}, count: 0 });
+    const mine = open.filter(([, j]) => j.site.id === sid && j.pid === L.pid);
+    if (mine.some(([, j]) => !FINISHED.includes(j.status))) continue;  // сайт ещё работает над товаром
+    if (L.pid && L.waitFor !== L.pid) {  // товар на этом сайте только что закончен — пауза этого сайта
+      if (L.edit) L.editUntil = now + 2000 + Math.round(Math.random() * 2000);
+      else {
+        let left = pauseSeconds(pub);
+        if ((pub.mode === "auto" || pub.always) && SITE_PAUSE[sid]) left = Math.round(SITE_PAUSE[sid][0] + Math.random() * (SITE_PAUSE[sid][1] - SITE_PAUSE[sid][0]));
+        L.until = left ? now + left * 1000 : 0; L.editUntil = now + 5000;
+        if (left) log(`⏳ ${nm(sid)}: пауза ${fmtPause(left)} перед следующим товаром`);
+      }
+      L.waitFor = L.pid;
+    }
+    if (L.editUntil && now < L.editUntil) { wake = Math.min(wake, L.editUntil - now + 200); continue; }
+    const queueWait = L.until && now < L.until;
+    const free = (p) => p.sites.some((x) => x.id === sid) && !busy.has(p.id + "|" + sid) &&
+      (!L.tried.includes(p.id) || (now - (L.triedAt[p.id] || 0) > RETRY_MS && (L.tries[p.id] || 0) < 3));
+    const cand = prods.filter(free);
+    const edit = cand.find((p) => p.edit);
+    // исправления — в паузу сайта, если успеют до следующего товара; новые товары — когда пауза прошла
+    const next = queueWait ? (edit && now + 20000 <= L.until ? edit : null) : (cand.find((p) => !p.edit) || edit || null);
+    if (!next) { if (queueWait) wake = Math.min(wake, L.until - now + 200); continue; }
+    L.edit = !!next.edit; L.pid = next.id; L.count++;
+    L.tried = [...L.tried.filter((x) => x !== next.id), next.id].slice(-300);
+    L.triedAt = Object.fromEntries(L.tried.map((x) => [x, L.triedAt[x] || 0])); L.triedAt[next.id] = now;
+    L.tries = Object.fromEntries(L.tried.map((x) => [x, L.tries[x] || 0])); L.tries[next.id]++;
+    a.pid = next.id; a.count = (a.count || 0) + 1;
+    busy.add(next.id + "|" + sid);
+    await setAuto(a);
+    try {
+      const r = await startProduct(next.id, [sid], a.winId);
+      if (r && r.winId) a.winId = r.winId;
+    } catch (e) { log(`⚠️ ${nm(sid)}: не открылся товар ${next.code || ""} — ${e.message}`); }
+    // старую вкладку этого сайта закрываем после открытия новой (окно не закроется)
+    for (const [t] of mine) { try { await chrome.tabs.remove(Number(t)); } catch (e) {} }
+  }
+  a.waitUntil = now + wake;
+  await setAuto(a);
+  scheduleAutoCheck(wake);
 }
 
 // Итог по товару (уходит в Telegram): как только по нему закончены все открытые сайты —

@@ -669,6 +669,7 @@ def create_app(engine):
     @app.on_event("startup")
     async def _start_supervisor():
         asyncio.create_task(supervisor_loop())
+        asyncio.create_task(szwego_site_watch())
         engine._sz_sizes_fixed = True  # размер «25cm» у товаров из WeChat — сразу при запуске программы
         asyncio.create_task(asyncio.to_thread(_szwego_fix_sizes))
         if engine.cfg.get("szwego_drop_cn_photos", True):  # распознавание надписей ставим заранее, в фоне
@@ -2493,10 +2494,12 @@ def create_app(engine):
     @app.post("/api/woo/run")
     async def woo_run(req: Request):
         data = await req.json()
+        return await _woo_set(bool(data.get("on")))
+
+    async def _woo_set(on):
         site = C.get_site("doninisklep")
         if not site:
             raise HTTPException(404, "нет сайта doninisklep")
-        on = bool(data.get("on"))
         if on:
             w = engine.cfg.get("woo") or {}
             if not (w.get("url") and w.get("ck") and w.get("cs") and w.get("wp_user") and w.get("wp_pass")):
@@ -2617,9 +2620,38 @@ def create_app(engine):
             engine._sz_sizes_fixed = True
             await asyncio.to_thread(_szwego_fix_sizes)
         ln = engine.line(d.get("line") or "") or engine.cfg["lines"][0]
-        return await asyncio.to_thread(szwego.download_item, engine.cfg, ln, d.get("dest") or "downloads",
-                                       d.get("shop") or "", d.get("item") or {}, bool(d.get("only_new", True)),
-                                       bool(d.get("need_size", True)) and bool(engine.cfg.get("szwego_need_size", False)), engine.log)
+        res = await asyncio.to_thread(szwego.download_item, engine.cfg, ln, d.get("dest") or "downloads",
+                                      d.get("shop") or "", d.get("item") or {}, bool(d.get("only_new", True)),
+                                      bool(d.get("need_size", True)) and bool(engine.cfg.get("szwego_need_size", False)), engine.log)
+        if "doninisklep" in (ln.get("sites") or []):  # для автозапуска «Мой сайт», когда скачивание закончится
+            import time as _t
+            engine._sz_site_last = _t.time()
+            if isinstance(res, dict) and res.get("folder"):
+                engine._sz_site_armed = ln.get("name") or ln["id"]
+        return res
+
+    async def szwego_site_watch():
+        """Скачали из WeChat товары очереди, у которой выбран свой сайт, и 5 минут новых не приходит —
+        скачивание закончилось: один раз включаем «Мой сайт» (загрузка на doninisklep.com из всех очередей)."""
+        import time as _t
+        while True:
+            await asyncio.sleep(30)
+            try:
+                armed = getattr(engine, "_sz_site_armed", None)
+                if not armed or _t.time() - getattr(engine, "_sz_site_last", 0) < 300:
+                    continue
+                engine._sz_site_armed = None
+                site = C.get_site("doninisklep") or {}
+                if site.get("enabled"):
+                    continue  # «Мой сайт» уже работает
+                left = sum(1 for p in engine.state["products"].values() if p.get("status") != "archived"
+                           and (p.get("sites") or {}).get("doninisklep", {}).get("status") == "pending")
+                if not left:
+                    continue
+                engine.log(f"🌐 Скачивание из WeChat («{armed}») закончилось — запускаю «Мой сайт»: на сайт {left} товаров")
+                await _woo_set(True)
+            except Exception as e:
+                engine.log(f"⚠️ Автозапуск «Мой сайт»: {e}")
 
     @app.post("/api/szwego/open")
     async def szwego_open(req: Request):

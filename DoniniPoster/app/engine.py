@@ -210,8 +210,11 @@ class Engine:
             s = p["sites"].get(site["id"])
             if s and s["status"] == "pending" and site.get("independent"):
                 ln = self.line(p.get("line"))
-                if ln and C.line_run(ln) != "run":
-                    continue  # свой сайт: берём товары только из запущенных очередей
+                own = self.line("site")
+                # свой сайт: берём товары из запущенных очередей; а если запущена очередь «Мой сайт» —
+                # она главная кнопка загрузки на сайт: берём товары для сайта из ВСЕХ очередей
+                if ln and C.line_run(ln) != "run" and not (own and C.line_run(own) == "run"):
+                    continue
             if s and s["status"] == "pending" and (site.get("type") == "plugin" or self.scenario_for(site, p["line"])):
                 from . import photo_qc
                 if photo_qc.pending(p, self.cfg) or (p.get("qc_allbad") and (self.cfg.get("photo_qc") or "normal") != "off"):

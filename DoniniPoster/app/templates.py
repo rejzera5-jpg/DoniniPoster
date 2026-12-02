@@ -341,7 +341,7 @@ TYPE_ALIASES = {k: "pens" for k in PEN_KINDS[:3]}
 
 # ---- Костюмы (комплект: кофта/куртка + брюки, из WeChat). Размер — буквенный («M–3XL»), строка «Rozmiar» ----
 SUIT_TEXT = {  # (название, подпись размера, остальной текст)
-    "PL": ("Komplet dresowy: bluza i spodnie", "Rozmiar", "Materiał: wysokiej jakości tkanina\nW zestawie: góra i spodnie (komplet)\nDostawa około 14 dni\n\nJakość jest doskonała\nZdjęcia rzeczywistego produktu!\nZapraszamy do naszego sklepu internetowego w Instagram doninisklep\nPłatność za pobraniem lub na konto bankowe\nIdealny na prezent !!!"),
+    "PL": ("Strój sportowy, dres męski damski komplet", "Rozmiar", "Materiał: wysokiej jakości tkanina\nW zestawie: góra i spodnie (komplet)\nDostawa około 14 dni\n\nJakość jest doskonała\nZdjęcia rzeczywistego produktu!\nZapraszamy do naszego sklepu internetowego w Instagram doninisklep\nPłatność za pobraniem lub na konto bankowe\nIdealny na prezent !!!"),
     "HU": ("Szabadidő szett: felső és nadrág", "Méret", "Anyag: kiváló minőségű anyag\nA szett tartalma: felső és nadrág\n\nA fotók valódiak!\n\nA minőség kiváló!\n\nAjándéknak is tökéletes!!!\n\nSzállítás 2–4 héten belül"),
     "DE": ("Trainingsanzug: Jacke und Hose", "Größe", "Material: hochwertiger Stoff\nIm Set: Oberteil und Hose\nLieferzeit: ca. 14 Tage.\nHervorragende Qualität.\nFotos vom tatsächlichen Produkt!\n\nZahlung per Nachnahme oder per Banküberweisung.\nIdeal als Geschenk!"),
     "ES": ("Conjunto chaqueta y pantalón", "Talla", "Material: tejido de alta calidad\nIncluye: parte de arriba y pantalón\nEntrega: Aprox. 4-5 días\nExcelente calidad\n¡Foto real!\n\nEnvío a cualquier país."),

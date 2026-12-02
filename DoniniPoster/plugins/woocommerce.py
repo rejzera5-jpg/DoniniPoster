@@ -246,7 +246,8 @@ async def _post_once(ad, engine):
     # 1) фото (уже загруженные в прошлой попытке — не повторяем)
     done = _UPLOADED.setdefault(str(ad["code"]), {})
     # по 3 фото одновременно — товар загружается в 2–3 раза быстрее, а сайт не перегружается; порядок фото сохраняется
-    sem = asyncio.Semaphore(3)
+    # сколько фото отправлять на сайт одновременно (config.json → woo.upload_threads; было 3 — у костюмов по 10 фото это 4 захода)
+    sem = asyncio.Semaphore(max(1, min(10, int(w.get("upload_threads") or 6))))
 
     async def up(ph):
         if ph not in done:

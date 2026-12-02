@@ -574,6 +574,10 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
             _save_seen(seen)
         log(f"🔁 WeChat: повтор «{same}» — не качаю второй раз")
         return {"ok": True, "skipped": True, "reason": "повтор", "same": same}
+    if is_suit:  # костюмы: таблица размеров на английском — последним фото в каждом объявлении
+        chart = C.ROOT / "assets" / "size_chart_suits_en.jpg"
+        if chart.exists():
+            shutil.copyfile(chart, tmp / "zz_size_chart.jpg")
     (tmp / "описание.txt").write_text(text, "utf-8")
     from .brands import detect_brand
     if not detect_brand(text) and cfg.get("ai_key"):

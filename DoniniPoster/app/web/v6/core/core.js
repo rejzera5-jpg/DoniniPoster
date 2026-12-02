@@ -124,7 +124,7 @@ async function runQueue(id, state){
     const others = App.boards().filter(o => o.id !== q.id && o.run === "run");
     if(others.length){
       const names = others.map(o => o.name).join(", ");
-      const c = await choose(`Сейчас выставляется «${names}»`, `Переключиться на «${q.name}»? Текущий товар доделается, «${names}» встанет на паузу. Или запустить вместе: товары пойдут вперемешку.`,
+      const c = await choose(`Сейчас выставляется «${names}»`, `Переключиться на «${q.name}»? Текущий товар доделается, «${names}» встанет на паузу. Или запустить вместе: каждый сайт будет выставлять свои товары сам, все сайты одновременно.`,
         [["", "Отмена"], ["together", "Запустить вместе"], ["switch", `Переключиться на «${q.name}»`, "go"]]);
       if(!c) return;
       together = c === "together";
