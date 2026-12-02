@@ -137,3 +137,9 @@ h2{font:600 15px/1.3 var(--font-d);margin:0 0 10px}
 .fgrid li small{color:var(--ink3);font-size:12px}
 .search{height:36px;width:340px;max-width:100%;border:1px solid var(--line);border-radius:var(--r-s);padding:0 12px;background:var(--panel)}
 @media (max-width:900px){body{grid-template-columns:1fr}aside{display:none}}
+
+/* плашка «Доступна новая версия» / «Программу обновили» — над всеми разделами */
+#topBanner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 22px;background:var(--acc-soft);color:var(--acc);border-bottom:1px solid color-mix(in srgb,var(--acc) 30%,transparent);font-size:13.5px}
+#topBanner.hidden{display:none}
+#topBanner span{color:var(--ink2)}
+#topBanner b{color:var(--acc)}

@@ -304,6 +304,47 @@ document.addEventListener("click", e => {
     Object.values(Legacy.frames).forEach(f => { try{ f.contentDocument.documentElement.dataset.theme = d.dataset.theme; }catch(e){} }); }
 });
 
+// ---------- плашка «Доступна новая версия» / «Программу обновили» — над всеми разделами ----------
+let UPD = null, PEND = null, WEB0 = null, RUN0 = null;
+async function updCheck(){
+  try{ UPD = await api("/api/update/status"); }catch(e){}
+  try{ PEND = await api("/api/app/pending"); if(WEB0 === null){ WEB0 = PEND.web; RUN0 = PEND.running; } }catch(e){}
+  const el = $("#topBanner"); if(!el) return;
+  let h = "";
+  // окно открыто давно, а программу уже обновили (файлы окна или сама программа поменялись) — предложить обновить окно
+  if(PEND && (PEND.restart || (WEB0 && PEND.web !== WEB0) || (RUN0 && PEND.running !== RUN0)))
+    h = `<b>Программу обновили.</b><span>${PEND.restart ? "Нажмите, чтобы применить: перезапуск около 10 секунд, очереди продолжат сами." : "Обновите окно, чтобы увидеть новое."}</span>
+      <span class="spacer"></span><button class="btn sm go" data-upd="apply">${PEND.restart ? "Применить сейчас" : "Обновить окно"}</button>`;
+  else if(UPD && UPD.available)
+    h = `<b>Доступна новая версия ${esc(UPD.latest)}</b><span>у вас ${esc(UPD.current)}${UPD.notes ? " · " + esc(UPD.notes.split("\n")[0].slice(0, 140)) : ""}</span>
+      <span class="spacer"></span><button class="btn sm go" data-upd="install">Обновить</button>`;
+  if(el.__h !== h){ el.innerHTML = h; el.__h = h; }
+  el.classList.toggle("hidden", !h);
+}
+async function waitRestart(old){
+  const t0 = Date.now();
+  while(Date.now() - t0 < 120000){
+    await new Promise(r => setTimeout(r, 1500));
+    try{ const r = await fetch("/api/version", {cache: "no-store"}); if(r.ok){ const v = (await r.json()).version; if(v && v !== old){ location.reload(); return; } } }catch(e){}
+  }
+  toast("Программа не ответила за 2 минуты — запустите её ярлыком «Donini Poster»", true);
+}
+$("#topBanner").addEventListener("click", async e => {
+  const b = e.target.closest("[data-upd]"); if(!b) return;
+  const old = (await api("/api/version").catch(() => ({}))).version;
+  if(b.dataset.upd === "apply"){
+    if(!PEND.restart) return location.reload();
+    b.disabled = true; b.textContent = "Перезапускаю…";
+    if(await act(() => post("/api/app/restart"))) waitRestart(old); return;
+  }
+  if(!(await confirmBox(`Обновить до версии ${UPD.latest}?`, "Настройки, сценарии и очереди сохранятся. Программа перезапустится сама, около 20 секунд.", "Обновить"))) return;
+  b.disabled = true; b.textContent = "Скачиваю обновление…";
+  const r = await act(() => post("/api/update/install"));
+  if(!r || r.ok === false){ if(r) toast(r.error, true); b.disabled = false; b.textContent = "Обновить"; return; }
+  waitRestart(old);
+});
+setInterval(updCheck, 60000);
+
 // ---------- запуск окна ----------
 (function theme(){ const t = store("v6theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); document.documentElement.dataset.theme = t; })();
 async function boot(){
@@ -313,4 +354,5 @@ async function boot(){
   if(start.id === "queue" && !App.q(start.param)) start = {id: "home"};
   go(start.id, start.param);
   setInterval(refresh, 3000);
+  updCheck();
 }

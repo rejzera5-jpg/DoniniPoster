@@ -1269,9 +1269,11 @@ def create_app(engine):
             base = (Path(__file__).parent / "VERSION").read_text("utf-8").strip() or "4.2"
         except OSError:
             base = "4.2"
-        # окно программы: index.html и все файлы нового окна (web/ui) — поменялся любой, окно предложит обновиться
+        # окно программы: окно 6.0 (web/v6), окно 5.0 (index.html, web/ui) и Donini Manager — поменялся любой файл, окно предложит обновиться
         hw = hashlib.sha1()
-        for f in [Path(__file__).parent / "web" / "index.html", *sorted((Path(__file__).parent / "web" / "ui").glob("*"))]:
+        web_dir = Path(__file__).parent / "web"
+        for f in [web_dir / "index.html", web_dir / "manager.html", *sorted((web_dir / "ui").glob("*")),
+                  *sorted(p for p in (web_dir / "v6").rglob("*") if p.is_file())]:
             try:
                 hw.update(f.name.encode()); hw.update(f.read_bytes())
             except OSError:
