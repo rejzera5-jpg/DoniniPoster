@@ -57,7 +57,7 @@ async function drawWechat(){
   box.innerHTML = SHOPS.map(sh => `<div class="shop" data-shop="${esc(sh.id)}">
       <div style="min-width:200px;flex:1"><b>${esc(sh.name)}</b> <button class="sm ghost" data-sh="rename" title="Переименовать">✏️</button><div class="small muted">разделов: ${sh.tags.length}</div></div>
       <select data-k="tag" style="max-width:240px"><option value="">весь альбом</option>${sh.tags.map(t => `<option value="${esc(t.id)}">${esc(t.name)} (${t.count})</option>`).join("")}</select>
-      <select data-k="line">${lineSelOpts(store("szLine_" + sh.id))}</select>
+      <select data-k="line">${lineSelOpts(store("szLine_" + sh.id) || (Q.queues.find(q => q.name.toLowerCase() === String(sh.name || "").toLowerCase()) || {}).id)}</select>
       <label class="check small"><input type="checkbox" data-k="new" checked> только новые</label>
       <button class="go" data-sh="go">⬇ Скачать в очередь</button><button data-sh="open">Открыть</button><button class="ghost danger" data-sh="del" title="Убрать из списка">✕</button></div>`).join("");
   box.onchange = e => { const row = e.target.closest("[data-shop]"); if(row && e.target.dataset.k === "line") store("szLine_" + row.dataset.shop, e.target.value); };

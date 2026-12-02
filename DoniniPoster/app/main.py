@@ -143,9 +143,15 @@ def autostart_state():
 # ---------- браузер пользователя (Яндекс / Chrome) с расширением Donini ----------
 BROWSER_FLAGS = [
     # окно выставления может лежать позади других окон — сайты всё равно работают
-    "--disable-features=CalculateNativeWinOcclusion,DisableLoadExtensionCommandLineSwitch",
+    "--disable-features=CalculateNativeWinOcclusion,DisableLoadExtensionCommandLineSwitch,IntensiveWakeUpThrottling",
     "--disable-backgrounding-occluded-windows",
+    # свёрнутое окно / фоновая вкладка не «засыпает»: таймеры и страница работают как на экране
+    # (Wallapop в свёрнутом окне не находил поле «Название»)
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
 ]
+# по этому флагу видно, что браузер запущен с новой настройкой (старый запуск — без него)
+FLAG_MARK = "disable-renderer-backgrounding"
 
 
 # Браузеры на движке Chromium (в них работает расширение Donini). Firefox не подходит.
@@ -304,6 +310,12 @@ def _is_running(proc):
         return False
 
 
+# PowerShell: вырезать из строки запуска прежние настройки Donini (расширение, --disable-features и т.п.)
+_OLD_ARGS_RE = (" -replace '[\\x22]?--load-extension=[^\\x22\\s]*[\\x22]?','' -replace '--disable-features=\\S+',''"
+                " -replace '--disable-backgrounding-occluded-windows','' -replace '--disable-background-timer-throttling',''"
+                " -replace '\\s{2,}',' '")
+
+
 def browser_args():
     ext = str(C.ROOT / "extension")
     return [f'--load-extension={ext}'] + BROWSER_FLAGS
@@ -324,8 +336,10 @@ def patch_browser_shortcuts(exe_path):
         "(Join-Path $env:ProgramData 'Microsoft\\Windows\\Start Menu\\Programs'));"
         "foreach($d in $dirs){ if(Test-Path $d){ Get-ChildItem -Path $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {"
         " try { $l=$ws.CreateShortcut($_.FullName);"
-        f" if($l.TargetPath -ieq '{exe}' -and $l.Arguments -notmatch 'load-extension'){{"
-        f" $l.Arguments=($l.Arguments + ' {args}').Trim(); $l.Save() }} }} catch {{}} }} }} }}"
+        f" if($l.TargetPath -ieq '{exe}' -and $l.Arguments -notmatch '{FLAG_MARK}'){{"
+        # старые настройки Donini (без защиты от «сна» свёрнутого окна) убираем и пишем полный набор заново
+        f" $a=$l.Arguments{_OLD_ARGS_RE};"
+        f" $l.Arguments=($a + ' {args}').Trim(); $l.Save() }} }} catch {{}} }} }} }}"
     )
     try:
         subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
@@ -357,7 +371,7 @@ def browser_status():
     mains = [l for l in out.splitlines() if l.strip() and "--type=" not in l]
     if not mains:
         return {"running": False, "ok": True, "name": name}
-    ok = any("CalculateNativeWinOcclusion" in l for l in mains)
+    ok = any(FLAG_MARK in l for l in mains)
     return {"running": True, "ok": ok, "name": name}
 
 
@@ -394,7 +408,7 @@ def patch_browser_autostart(exe_path):
         "$p=Get-ItemProperty -Path $k -ErrorAction SilentlyContinue; if($p){"
         "$p.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object {"
         f" $v=[string]$_.Value; if($v -like '*{full}*'){{"
-        f"  if($v -notmatch 'CalculateNativeWinOcclusion'){{ Set-ItemProperty -Path $k -Name $_.Name -Value ($v + ' {args}') }} }} }} }}"
+        f"  if($v -notmatch '{FLAG_MARK}'){{ $v=$v{_OLD_ARGS_RE}; Set-ItemProperty -Path $k -Name $_.Name -Value ($v.Trim() + ' {args}') }} }} }} }}"
     )
     try:
         _ps(ps, 30)

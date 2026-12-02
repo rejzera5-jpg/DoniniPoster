@@ -752,7 +752,7 @@ const onMsg = (msg, sender, reply) => {
   if (msg.type === "setMasked") { setMaskedNumber(tabId, frameId, msg).then(reply, () => reply({ ok: false })); return true; }
   // скачивание каталога szwego (微商相册): страница собирает товары, программа скачивает фото в папки
   if (msg.type === "szwegoLines") {
-    api("/api/ext/state").then((s) => reply({ ok: true, lines: (s.lines || []).map((l) => ({ id: l.id, name: l.name })) }),
+    api("/api/ext/state").then((s) => reply({ ok: true, lines: (s.lines || []).map((l) => ({ id: l.id, name: l.name, template: l.template || "" })) }),
       (e) => reply({ ok: false, error: "Программа Donini Poster не запущена (" + e.message + ")" }));
     return true;
   }
@@ -836,7 +836,13 @@ const onMsg = (msg, sender, reply) => {
       case "focusMe":
         try {
           // вкладку делаем активной только в её окне; поверх всего окно выводим, лишь если фоновый режим выключен
-          const t = await keepUserFocus(() => chrome.tabs.update(tabId, { active: true }));
+          const t = await keepUserFocus(async () => {
+            const tt = await chrome.tabs.update(tabId, { active: true });
+            // окно выставления свёрнуто — страница в нём «спит» (Wallapop: не находилось поле «Название»).
+            // Разворачиваем его; в фоновом режиме ваше окно сразу возвращается наверх (keepUserFocus)
+            try { const w = tt && await chrome.windows.get(tt.windowId); if (w && w.state === "minimized") await chrome.windows.update(w.id, { state: "normal" }); } catch (e) {}
+            return tt;
+          });
           if (t && t.windowId != null && !(await getPub()).background) await chrome.windows.update(t.windowId, { focused: true });
         } catch (e) {}
         return { ok: true };

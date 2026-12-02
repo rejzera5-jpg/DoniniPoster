@@ -84,7 +84,24 @@
     }
     return null;
   }
-  const clickable = (el) => el.closest("button, a, label, [role=button], [role=option], [role=menuitem], [role=tab], [role=radio], [role=checkbox], li, input") || el;
+  // ближайшая «нажимаемая» обёртка; ищем и за границей веб-компонента (shadow DOM): иконка-svg внутри
+  // <walla-icon> на Wallapop сама по себе не кнопка — кнопка снаружи компонента
+  const CLICK_SEL = "button, a, label, [role=button], [role=option], [role=menuitem], [role=tab], [role=radio], [role=checkbox], li, input";
+  const clickable = (el) => {
+    let cur = el;
+    for (let i = 0; cur && i < 8; i++) {
+      const hit = cur.closest && cur.closest(CLICK_SEL);
+      if (hit) return hit;
+      const root = cur.getRootNode && cur.getRootNode();
+      cur = root && root.host ? root.host : null;
+    }
+    // ничего не нашли — хотя бы не сама картинка-иконка, а её обычный (не svg) родитель
+    let e = el;
+    while (e && typeof SVGElement !== "undefined" && e instanceof SVGElement) {
+      e = e.parentElement || (e.getRootNode && e.getRootNode().host) || null;
+    }
+    return e || el;
+  };
 
   // querySelectorAll, который видит и элементы внутри shadow DOM (веб-компоненты)
   function qsaDeep(sel, root = document) {
@@ -138,8 +155,15 @@
   }
   async function locate(step, timeout = 20000) {
     const sels = step.selectors || [];
-    const end = Date.now() + timeout;
-    while (Date.now() < end && !unloading) {
+    let end = Date.now() + timeout, last = Date.now(), woke = 0;
+    while (!unloading) {
+      // вкладка в фоне: Chrome «замораживает» её на минуты (Wallapop: поле «Название» уже есть, а ожидание
+      // «кончилось», пока вкладка спала). Время заморозки в ожидание не засчитываем — сначала смотрим страницу
+      // (не больше 3 раз, чтобы при постоянном торможении шаг не ждал бесконечно).
+      const now = Date.now();
+      if (now - last > 3000 && woke++ < 3) end += now - last - 400;
+      last = now;
+      if (now >= end) break;
       // если селектор подходит сразу к нескольким полям (например, у всех списков placeholder «Selecionar»),
       // не берём первое попавшееся — сначала пробуем остальные, более точные селекторы
       let ambiguous = null, hidden = null;
@@ -149,6 +173,19 @@
           const fi = resolveOne(sel).filter((e) => e.matches && e.matches('input[type="file"]') && !isPanel(e));
           if (fi.length) return fi[0];
         }
+      }
+      // pick: "last" — на странице несколько одинаковых кнопок (Wallapop: «Continuar» у каждого раздела формы),
+      // нужна последняя (нижняя, у текущего раздела); ждём, пока сайт её включит (фото ещё грузятся)
+      if (step.pick === "last") {
+        for (const sel of sels) {
+          const vis = resolveOne(sel).filter((e) => !isPanel(e) && visible(e));
+          if (!vis.length) continue;
+          const el = vis[vis.length - 1];
+          if (el.disabled || el.getAttribute("aria-disabled") === "true") break;
+          return el;
+        }
+        await sleep(400);
+        continue;
       }
       for (const sel of sels) {
         const found = resolveOne(sel).filter((e) => !isPanel(e));
@@ -323,6 +360,8 @@
     }, 5000);
   }
   function clickEl(el) {
+    // иконка-svg (у неё нет .click()) — жмём её кнопку
+    if (el && typeof SVGElement !== "undefined" && el instanceof SVGElement) el = clickable(el);
     guardNativeSubmit(el);
     bringIntoView(el);
     const r = el.getBoundingClientRect();
@@ -335,7 +374,8 @@
     if (el.focus) el.focus();
     if (textLike) fieldEntered(el);
     for (const t of ["pointerup", "mouseup"]) el.dispatchEvent(new (t.startsWith("pointer") ? PointerEvent : MouseEvent)(t, o));
-    el.click();
+    if (typeof el.click === "function") el.click();
+    else el.dispatchEvent(new MouseEvent("click", o));
   }
   function setSelect(el, value, label) {
     const opt = Array.from(el.options).find((o) => o.value === value) || Array.from(el.options).find((o) => cleanText(o.text) === label);
@@ -1322,6 +1362,21 @@
           }
           if (el) { try { el.scrollIntoView({ block: "center" }); } catch (e) {} await sleep(400); }
         }
+        // Wallapop: после фото «Continuar» (pick: "last") нажалась, пока кнопка у фото ещё не появилась/фото догружались —
+        // следующий раздел (категория) не открылся. Жмём эту кнопку ещё раз (паузы между шагами пропускаем) и ищем снова.
+        if (!el && i > 1 && steps[i - 1].action === "wait") {
+          let k = i - 1;
+          while (k > 0 && steps[k].action === "wait") k--;
+          if (steps[k].action === "click" && steps[k].pick === "last") {
+            for (let a = 0; a < 2 && !el && !unloading; a++) {
+              const again = await locate(steps[k], 20000);
+              if (!again) break;
+              status(`Шаг ${i + 1}: раздел не открылся — ещё раз жму «${steps[k].label || ""}»…`);
+              clickEl(again); await sleep(2500);
+              el = await locate(st, 8000);
+            }
+          }
+        }
         if (!el && i > 0 && steps[i - 1].action === "click") {
           const prev = await locate(steps[i - 1], 3000);
           if (prev) {
@@ -1362,7 +1417,7 @@
             (/(lozink|password|hasło|haslo|jelszó|heslo|parol)/i.test(pageText) && document.querySelector('input[type="password"]'));
           const bot = /perfdrive|shieldsquare|captcha|challenge/.test(where) || /captcha|nisi robot|not a robot|nie jestem robotem/i.test(pageText.slice(0, 1500));
           // лимит бесплатных объявлений / платное размещение (Milanuncios, OLX и др.) — вместо формы сайт предлагает оплату
-          const limit = /l[ií]mite de anuncios|has alcanzado|alcanzado el l[ií]mite|anuncios gratuitos|limit og[lł]osze|wyczerpa|limita de anun|hirdetési limit|límite/i.test(pageText);
+          const limit = /l[ií]mite de anuncios|has alcanzado|alcanzado el l[ií]mite|anuncios gratuitos|limit og[lł]osze|wyczerpa|limita de anun|hirdetési limit/i.test(pageText);
           const why = login ? " — похоже, вы вышли из аккаунта: войдите на сайте в браузере" :
             bot ? " — сайт показал проверку «вы не робот» (капча): решите её в браузере" :
             limit ? " — похоже, на сайте закончился лимит бесплатных объявлений (сайт предлагает платное размещение)" : "";
@@ -1981,14 +2036,34 @@
     const $ = (id) => root.getElementById(id);
     const say = (t) => { $("msg").textContent = t; };
     let linesLoaded = false;
+    const lineTpl = {}; // очередь -> шаблон текста («pens» — ручки)
+    const isPenLine = (id) => String(lineTpl[id] || "").startsWith("pens");
+    // костюмы: каждый пост — отдельный товар (короткие «🆕D&G 新款连帽套装M-XXXL» не клеим к соседям),
+    // а в программу отправляем только посты со словом «套装» (в альбоме вперемешку футболки, шорты, пуховики)
+    const isSuitLine = (id) => String(lineTpl[id] || "") === "suits";
+    const SUIT_WORDS = ["套装", "套裝", "两件套", "二件套", "三件套", "tracksuit"];
+    const SUIT_FROM = Date.parse("2025-01-01T00:00:00Z");  // костюмы: посты 2024 года и старше не нужны
+    const postRec = (it) => {
+      if (Number(it.time_stamp || 0) && Number(it.time_stamp) < SUIT_FROM) return null;
+      const imgs = imgsOf(it);
+      if (imgs.length < 3 || isVideoTeaser(it)) return null;
+      return { id: it.goods_id || it.parent_goods_id || keyOf(imgs[0]), title: it.title || "", imgs: imgs.slice(0, 30), extra: 0, price: it.itemPrice || "" };
+    };
     async function loadLines() {
       const r = await bg({ type: "szwegoLines" });
       if (!r || !r.ok) { say((r && r.error) || "Программа Donini Poster не отвечает — запустите её."); return; }
+      r.lines.forEach((l) => { lineTpl[l.id] = l.template || (/ручк/i.test(l.name || "") ? "pens" : ""); });
       $("line").innerHTML = r.lines.map((l) => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("");
       if (LS("line") && r.lines.some((l) => l.id === LS("line"))) $("line").value = LS("line");
       linesLoaded = true;
     }
-    $("line").onchange = () => LS("line", $("line").value);
+    // очередь «Ручки» — сразу раздел альбома с ручками («笔», «钢笔», «pen»), если раздел ещё не выбран
+    const penTag = () => {
+      if (!isPenLine($("line").value) || $("tag").value || isFeed()) return;
+      const o = [...$("tag").options].find((x) => x.value && /笔|pen/i.test(x.textContent));
+      if (o) $("tag").value = o.value;
+    };
+    $("line").onchange = () => { LS("line", $("line").value); penTag(); };
     $("words").value = LS("words") || "";
     $("words").oninput = () => LS("words", $("words").value);
     $("limit").value = LS("limit") == null ? "300" : LS("limit");
@@ -2038,6 +2113,7 @@
         $("tag").innerHTML = `<option value="">весь альбом</option>` + tags.map((t) => `<option value="${t.tagId}">${esc(t.tagName)} (${t.itemCount})</option>`).join("");
         const ut = urlTag();
         if (ut && tags.some((t) => String(t.tagId) === ut)) $("tag").value = ut;
+        penTag();
       } catch (e) {}
       sendSample(sid);
     }
@@ -2064,6 +2140,56 @@
     loadTags();
     $("stopAll").onclick = () => { allStop = true; say("Останавливаю…"); };
     // раздел целиком в очередь: кнопкой на странице или командой из окна программы («⬇ Фото товаров»)
+    // Ручки (поставщики вроде «A饰饰大吉», раздел «笔»): пост — это не всегда товар. Выкладка идёт так:
+    // описание серии (1 фото, длинный текст с брендом: «R系列·横纹款 卡地亚…»), посты-цвета («笔盖款枪色», 4–6 фото
+    // одной ручки), «⚠️下单图» (таблица заказа); порядок постов внутри выкладки бывает любой.
+    // Поэтому: собираем весь раздел, делим на выкладки (разрыв > 30 мин или другой поставщик), товар = пост с 3+ фото,
+    // а к его тексту добавляем описание серии с брендом — по нему программа узнаёт бренд и вид ручки.
+    const PEN_BRAND = /卡地亚|cartier|万宝龙|mont\s*blanc|montblanc|爱马仕|hermes|迪奥|dior|古驰|gucci|路易威登|宝格丽|bvlgari|蒂芙尼|tiffany|香奈儿|chanel|派克|parker|都彭|dupont|普拉达|prada|lv(?![a-z])/i;
+    async function penRecords(sid, tag, search) {
+      const all = [];
+      let ts = -1;
+      for (let p = 0; p < 300 && !allStop; p++) {
+        const { items, raw, pg } = await fetchPage(sid, ts, tag, search, p + 1);
+        if (!raw.length) break;
+        addItems(raw);
+        all.push(...items);
+        say(`Собираю ручки… постов: ${all.length}`);
+        if (!pg || !pg.isLoadMore || !pg.pageTimestamp || pg.pageTimestamp === ts) break;
+        ts = pg.pageTimestamp;
+      }
+      all.sort((a, b) => Number(a.time_stamp || 0) - Number(b.time_stamp || 0));
+      // серия = посты между «⚠️下单图» (таблица заказа закрывает серию) в одной выкладке (разрыв > 30 мин — новая)
+      const ORDER = /下单图|价格表|价目表/;
+      const segs = [];
+      let cur = null, last = 0;
+      for (const it of all) {
+        const t = Number(it.time_stamp || 0), shop = it.shop_id || it.parent_shop_id || "";
+        if (!cur || t - last > 30 * 60000 || cur.shop !== shop) { cur = { shop, items: [] }; segs.push(cur); }
+        last = t;
+        if (ORDER.test(String(it.title || ""))) { cur = { shop, items: [] }; segs.push(cur); continue; }
+        cur.items.push(it);
+      }
+      const recs = [];
+      let prevCtx = "";
+      for (const sg of segs) {
+        const txt = (x) => String(x.title || "").trim();
+        // описание с брендом, ближайшее к посту по порядку; нет такого в серии — самое длинное описание серии
+        const branded = sg.items.map((x, i) => [i, txt(x)]).filter(([, t]) => PEN_BRAND.test(t));
+        const longest = sg.items.map(txt).sort((x, y) => y.length - x.length)[0] || "";
+        sg.items.forEach((it, i) => {
+          const t = txt(it), imgs = imgsOf(it);
+          if (it.isTop || imgs.length < 3 || isVideoTeaser(it) || isCeleb(it)) return;
+          let ctx = branded.length ? branded.reduce((a, b) => (Math.abs(b[0] - i) < Math.abs(a[0] - i) ? b : a))[1] : "";
+          if (!ctx) ctx = PEN_BRAND.test(longest) || !prevCtx ? longest : prevCtx + "\n" + longest;
+          recs.push({ id: it.goods_id || it.parent_goods_id || keyOf(imgs[0]), imgs: imgs.slice(0, 30), price: it.itemPrice || "", extra: 0,
+                      title: PEN_BRAND.test(t) || t === ctx ? t : (t + "\n\n" + ctx.slice(0, 400)).trim() });
+        });
+        if (branded.length) prevCtx = branded[branded.length - 1][1].slice(0, 200);
+      }
+      say(`Ручек к скачиванию: ${recs.length} (из ${all.length} постов)`);
+      return recs.reverse(); // сначала новые
+    }
     async function runAll(opt) {
       const sid = shopId();
       if (allBusy) return { ok: false, error: "уже идёт скачивание" };
@@ -2077,25 +2203,30 @@
       const tag = opt.tag != null ? String(opt.tag) : $("tag").value;
       const tagName = opt.tagName || ($("tag").selectedOptions[0] ? $("tag").selectedOptions[0].textContent : "") || "весь альбом";
       const limit = Math.max(0, Number(opt.limit != null ? opt.limit : $("limit").value) || 0);
-      const pk = posKey(tag), resume = !isFeed() && !opt.from_start && Number(LS(pk) || 0) > 0;
+      const pen = isPenLine(line); // ручки: товар = пост с 3+ фото, бренд и вид — из описаний той же выкладки (см. penRecords)
+      const pk = posKey(tag), resume = !pen && !isFeed() && !opt.from_start && Number(LS(pk) || 0) > 0;
       let ts = resume ? Number(LS(pk)) : -1, pageTs = ts, hitLimit = false, ended = false;
       let done = 0, skipped = 0, noSize = 0, errors = 0, noPrice = 0, dups = 0, cnAll = 0, badBrand = 0, jwOther = 0, seenIds = new Set();
       say(`Скачиваю «${tagName}»… (можно остановить кнопкой «Стоп»)`);
-      const words = String(opt.words != null ? opt.words : $("words").value || "").split(/[,，;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean);
+      const suit = isSuitLine(line);
+      let words = String(opt.words != null ? opt.words : $("words").value || "").split(/[,，;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean);
+      if (suit && !words.length) words = SUIT_WORDS.slice();  // очередь «Костюмы» — сразу только костюмы
       const merge = makeMerger();
       let filtered = 0;
       try {
         if (resume) say(`Продолжаю «${tagName}» с места остановки…`);
         for (let pages = 0; pages < 500 && !allStop && !hitLimit; pages++) {
           pageTs = ts;
-          const { items, raw, pg } = await fetchPage(sid, ts, tag, isFeed() ? words[0] : "", pages + 1);
+          let items, raw, pg;
+          if (pen) { items = await penRecords(sid, tag, isFeed() ? words[0] : ""); raw = items; pg = null; }
+          else ({ items, raw, pg } = await fetchPage(sid, ts, tag, isFeed() ? words[0] : "", pages + 1));
           if (!raw.length) { ended = true; break; }
-          addItems(raw);
+          if (!pen) addItems(raw);
           for (const it of items) {
             if (allStop) break;
             if (limit && done >= limit) { hitLimit = true; break; }
             if (it.isTop) continue;
-            const rec = merge(it);
+            const rec = pen ? it : suit ? postRec(it) : merge(it);
             if (!rec || !rec.id || seenIds.has(rec.id) || !rec.imgs.length || !String(rec.title || "").trim()) continue;
             if (words.length && !words.some((w) => rec.title.toLowerCase().includes(w))) { filtered++; continue; }
             seenIds.add(rec.id);
@@ -2110,20 +2241,22 @@
               }
               continue;
             }
-            if (res.skipped) { if (res.reason === "нет размера") noSize++; else if (/цен/.test(res.reason || "")) noPrice++; else if (res.reason === "повтор") dups++; else if (/надпис/.test(res.reason || "")) cnAll++; else if (res.reason === "ненужный бренд") badBrand++; else if (/бижутер/.test(res.reason || "")) jwOther++; else skipped++; }
+            if (res.skipped) { if (res.reason === "нет размера") noSize++; else if (/цен/.test(res.reason || "")) noPrice++; else if (res.reason === "повтор") dups++; else if (/надпис/.test(res.reason || "")) cnAll++; else if (res.reason === "ненужный бренд") badBrand++; else if (/бижутер|ручк|костюм/.test(res.reason || "")) jwOther++; else skipped++; }
             else done++;
-            say(`⬇ «${tagName}»: в очередь ${done}` + (skipped ? `, уже были ${skipped}` : "") + (noSize ? `, без размера ${noSize}` : "") + (noPrice ? `, цена не по таблице ${noPrice}` : "") + (dups ? `, повторов ${dups}` : "") + (cnAll ? `, с иероглифами на фото ${cnAll}` : "") + (badBrand ? `, Coach/Burberry ${badBrand}` : "") + (jwOther ? `, не серьги/кольца/подвески/браслеты ${jwOther}` : "") + (errors ? `, ошибок ${errors}` : "") + (res.folder ? `\nпоследний: ${res.folder}` + (rec.extra ? ` (+${rec.extra} пост(а) с доп. фото)` : "") : ""));
+            say(`⬇ «${tagName}»: в очередь ${done}` + (skipped ? `, уже были ${skipped}` : "") + (noSize ? `, без размера ${noSize}` : "") + (noPrice ? `, цена не по таблице ${noPrice}` : "") + (dups ? `, повторов ${dups}` : "") + (cnAll ? `, с иероглифами на фото ${cnAll}` : "") + (badBrand ? `, Coach/Burberry ${badBrand}` : "") + (jwOther ? `, не того вида (не костюмы / не ручки и т.п.) ${jwOther}` : "") + (errors ? `, ошибок ${errors}` : "") + (res.folder ? `\nпоследний: ${res.folder}` + (rec.extra ? ` (+${rec.extra} пост(а) с доп. фото)` : "") : ""));
           }
           if (hitLimit) break;
+          // костюмы: дошли до постов 2024 года — дальше листать незачем (альбом идёт от новых к старым)
+          if (suit && raw.length && Number(raw[raw.length - 1].time_stamp || 0) && Number(raw[raw.length - 1].time_stamp) < SUIT_FROM) { ended = true; break; }
           if (!pg || !pg.isLoadMore || !pg.pageTimestamp || pg.pageTimestamp === ts) { ended = true; break; }
           ts = pg.pageTimestamp;
         }
-        if (!isFeed()) {  // запоминаем место: следующий раз начнём с этой страницы (уже скачанные пропустятся)
+        if (!isFeed() && !pen) {  // запоминаем место: следующий раз начнём с этой страницы (уже скачанные пропустятся)
           if (ended && !allStop) { LS(pk, ""); LS(pk + "|n", "0"); }
           else if (pageTs > 0 || done) { LS(pk, String(pageTs > 0 ? pageTs : -1)); LS(pk + "|n", String(Number(LS(pk + "|n") || 0) + done)); }
         }
         if (hitLimit) say(`✓ Скачано ${done} — лимит за раз. Проверьте очередь и нажмите «⬇ Всё сразу» ещё раз — продолжу с этого места.` + (dups ? `\nПовторов пропущено: ${dups}` : "") + (noPrice ? `, цена вне таблицы: ${noPrice}` : "") + (skipped ? `, уже были: ${skipped}` : ""));
-        else if (!(allStop && errors && !done)) say(`${allStop ? "Остановлено" : "Готово"}: в очередь ${done}` + (filtered ? `, без нужных слов ${filtered}` : "") + (skipped ? `, уже были раньше ${skipped}` : "") + (noSize ? `, пропущено без размера в описании ${noSize}` : "") + (noPrice ? `, пропущено — цена вне таблицы или нет цены ${noPrice}` : "") + (dups ? `, повторов (тот же товар выложен заново) ${dups}` : "") + (cnAll ? `, пропущено с китайскими надписями на фото ${cnAll}` : "") + (badBrand ? `, пропущено ненужных брендов ${badBrand}` : "") + (jwOther ? `, пропущено (брошки, заколки и т.п.) ${jwOther}` : "") + (errors ? `, ошибок ${errors}` : "") + ".");
+        else if (!(allStop && errors && !done)) say(`${allStop ? "Остановлено" : "Готово"}: в очередь ${done}` + (filtered ? `, без нужных слов ${filtered}` : "") + (skipped ? `, уже были раньше ${skipped}` : "") + (noSize ? `, пропущено без размера в описании ${noSize}` : "") + (noPrice ? `, пропущено — цена вне таблицы или нет цены ${noPrice}` : "") + (dups ? `, повторов (тот же товар выложен заново) ${dups}` : "") + (cnAll ? `, пропущено с китайскими надписями на фото ${cnAll}` : "") + (badBrand ? `, пропущено ненужных брендов ${badBrand}` : "") + (jwOther ? `, пропущено не того вида (не костюмы, не ручки и т.п.) ${jwOther}` : "") + (errors ? `, ошибок ${errors}` : "") + ".");
       } catch (e) { say("⚠️ " + e.message); errors++; }
       allBusy = false;
       $("all").style.display = ""; $("stopAll").style.display = "none";

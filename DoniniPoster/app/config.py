@@ -45,6 +45,7 @@ DEFAULT_SITES = [
     {"id": "vatera", "name": "Vatera.hu", "lang": "HU", "start_url": "https://www.vatera.hu/", "type": "ext"},
     {"id": "sbazar", "name": "Sbazar.cz", "lang": "CZ", "start_url": "https://www.sbazar.cz/", "type": "ext"},
     {"id": "milanuncios", "name": "Milanuncios.com", "lang": "ES", "start_url": "https://www.milanuncios.com/", "type": "ext"},
+    {"id": "wallapop", "name": "Wallapop.com", "lang": "ES", "start_url": "https://es.wallapop.com/", "type": "ext"},
     {"id": "olx_pl", "name": "OLX.pl", "lang": "PL", "start_url": "https://www.olx.pl/", "type": "ext"},
     {"id": "olx_ro", "name": "OLX.ro", "lang": "RO", "start_url": "https://www.olx.ro/", "type": "ext"},
     {"id": "olx_pt", "name": "OLX.pt", "lang": "PT", "start_url": "https://www.olx.pt/", "type": "ext"},
@@ -209,7 +210,7 @@ def _migrate_ui5(cfg):
 
 TEMPLATE_GUESS = [("сумк", "bags"), ("кошел", "wallets"), ("ремн", "belts"), ("ремен", "belts"), ("шапк", "hats"),
                   ("шарф", "scarves"), ("галст", "ties"), ("обув", "shoes"), ("кроссов", "shoes"), ("купальн", "swimsuits"),
-                  ("пухов", "downjackets"), ("куртк", "downjackets"), ("кепк", "caps"), ("чехл", "phonecases")]
+                  ("пухов", "downjackets"), ("куртк", "downjackets"), ("кепк", "caps"), ("чехл", "phonecases"), ("ручк", "pens"), ("костюм", "suits")]
 
 
 def new_line(cfg, name, folder=None, template=None, sites=None, group="more"):

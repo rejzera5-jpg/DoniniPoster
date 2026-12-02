@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Donini Poster</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/v6/core/theme.css">
+<link rel="stylesheet" href="/v6/pages/home.css">
+<link rel="stylesheet" href="/v6/pages/queue.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 6h14M5 11h14M5 16h9"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6a7 7 0 0 0 0 2.4l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17h.01"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+</svg>
+
+<aside>
+  <div class="brand"><img src="/icon.png" alt=""><div><b>Donini Poster</b><span id="ver">…</span></div></div>
+  <div id="nav" style="display:flex;flex-direction:column;gap:2px;flex:1"></div>
+  <div class="side-foot">
+    <div id="extState">Расширение: …</div>
+    <div id="tgState"></div>
+    <div>Последний код: <b id="counter">—</b></div>
+  </div>
+</aside>
+
+<div class="wrap">
+  <header>
+    <button class="cmd" id="cmdBtn"><svg class="i"><use href="#i-search"/></svg>Найти действие, очередь или товар: «цена», «замылить», «83300»<kbd>Ctrl K</kbd></button>
+    <span class="spacer"></span>
+    <button class="btn ghost" id="themeBtn" title="Светлая / тёмная тема"><svg class="i"><use href="#i-moon"/></svg></button>
+  </header>
+  <div class="stabs hidden" id="legacyTabs"></div>
+  <main id="main"></main>
+  <div id="legacyBox" class="hidden" style="flex:1;display:flex;flex-direction:column;min-height:0"></div>
+</div>
+
+<div class="ov hidden" id="ov"><div class="pal">
+  <input id="palQ" placeholder="Что сделать? Например: цена, пауза, сценарий, 83300" autocomplete="off">
+  <ul id="palL"></ul>
+  <div class="foot"><span><kbd>↑</kbd> <kbd>↓</kbd> выбрать</span><span><kbd>Enter</kbd> выполнить</span><span><kbd>Esc</kbd> закрыть</span></div>
+</div></div>
+
+<script src="/v6/core/core.js"></script>
+<script src="/v6/pages/home.js"></script>
+<script src="/v6/pages/queue.js"></script>
+<script src="/v6/pages/add.js"></script>
+<script src="/v6/pages/sites.js"></script>
+<script src="/v6/pages/edits.js"></script>
+<script src="/v6/pages/texts.js"></script>
+<script src="/v6/pages/more.js"></script>
+<script src="/v6/pages/sections.js"></script>
+<script>boot();</script>
+</body>
+</html>

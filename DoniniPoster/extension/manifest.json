@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Donini Poster",
-  "version": "4.0",
+  "version": "4.8",
   "description": "Заполняет и публикует объявления на сайтах из очередей программы Donini Poster — в вашем браузере, где вы уже вошли в аккаунты.",
   "permissions": [
     "storage",

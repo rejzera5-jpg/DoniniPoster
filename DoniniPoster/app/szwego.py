@@ -289,6 +289,78 @@ def jewelry_kind(cfg, text):
     return None
 
 
+# ---------- ручки: перьевая / роллер / шариковая — по описанию поставщика ----------
+PEN_RULES = [  # (шаблон, по-русски для папки, слова)
+    ("pens_fountain", "Ручка перьевая", r"钢笔|墨水笔|美工笔|fountain|füller|pióro wieczne|stylo plume"),
+    ("pens_rollerball", "Ручка-роллер", r"宝珠笔|滚珠笔|签字笔|中性笔|走珠笔|roller"),
+    ("pens_ballpoint", "Ручка шариковая", r"圆珠笔|原子笔|油笔|ball\s?point|ballpen|kugelschreiber|długopis"),
+]
+PEN_ANY = r"笔(?!记)|\bpens?\b|stylo|schreibger"
+# в альбоме поставщика вперемешку бывают браслеты, часы и т.п. — это не ручки
+NOT_PEN = r"手表|腕表|打火机|火机|袖扣|袖钉|皮带|腰带|钱包|卡包|眼镜|墨镜|领带|围巾|香水|耳钉|耳环|耳坠|耳夹|戒指|手链|手镯|手环|项链|吊坠|胸针|bracelet|bangle|earring|necklace|\bring\b|watch"
+
+
+def pen_kind(cfg, text):
+    """(шаблон, слово для папки, цена или None) или None, если это не ручка.
+    В посте несколько видов («钢笔/宝珠笔/圆珠笔») — общий шаблон «Ручки».
+    Цена: config.json "pen_prices": {"pens_fountain": 599, ...}, иначе — цена очереди по умолчанию."""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", text or "")
+    if re.search(r"笔包|笔袋", t):  # «LV钱包 钢笔包» — сумка для ручки, не ручка
+        return None
+    hits = [r for r in PEN_RULES if re.search(r[2], t, re.I)]
+    # сумка/кошелёк без слов «圆珠笔/钢笔…» — не ручка (а «放公文包里不怕磨» в описании ручки — ручка)
+    if not hits and re.search(r"公文包|斜挎包|手拿包|单肩包|钱包|腰带", t):
+        return None
+    if not hits and not re.search(PEN_ANY, t, re.I):
+        if re.search(NOT_PEN, t, re.I):
+            return None
+        hits = []  # вид не написан («Cartier满雕花纹系列») — общий шаблон
+    kind, ru = (hits[0][0], hits[0][1]) if len(hits) == 1 else ("pens", "Ручка")
+    price = (cfg.get("pen_prices") or {}).get(kind)
+    # шаблон текста у всех ручек один — «Ручки» (вид ручки остаётся только в названии папки)
+    return "pens", ru, (float(price) if price else None)
+
+
+# ---------- костюмы (комплект: верх + брюки) ----------
+SUIT_RX = r"套装|套裝|两件套|二件套|三件套|tracksuit"
+# летние комплекты (футболка/рубашка + шорты) — не костюмы
+SUMMER_RX = r"短袖|短裤|短褲|T恤|t恤|(?<![a-z])tee(?![a-z])|polo|中裤|五分|七分|沙滩|夏季|夏款|夏套|夏日|马甲|背心|半袖"
+SKIP_FILE = C.DATA / "szwego_skip.json"  # {"ids": [...]} — посты, которые не качать (проверено по фото)
+
+
+def skip_ids():
+    try:
+        return set(json.loads(SKIP_FILE.read_text("utf-8")).get("ids") or [])
+    except Exception:
+        return set()
+_CSZ = r"(?:XXXS|XXS|XS|XXXL|XXL|XL|[2-6]XL|S|M|L)"
+CLOTH_RANGE = re.compile(r"(?<![A-Za-z0-9])(" + _CSZ + r")\s*[-~—–至到]\s*(" + _CSZ + r")(?![A-Za-z])")
+CLOTH_NUM_RANGE = re.compile(r"(?:尺码|码数|尺寸|码)\s*[:：]?\s*(\d{2,3})\s*[-~—–至到]\s*(\d{2,3})")
+
+
+def cloth_size(text):
+    """Размеры одежды из описания: «M-3XL» → «M–3XL», «尺码：S M L XL» → «S–XL», «46-54» → «46–54»."""
+    import unicodedata
+    t = unicodedata.normalize("NFKC", text or "").upper()
+    m = CLOTH_RANGE.search(t)
+    if m:
+        return f"{m.group(1)}–{m.group(2)}"
+    for line in t.splitlines():
+        if re.search(r"尺码|码数|SIZE|码", line):
+            found = re.findall(r"(?<![A-Z0-9])" + _CSZ + r"(?![A-Z])", line)
+            if len(found) >= 2:
+                return f"{found[0]}–{found[-1]}"
+    m = CLOTH_NUM_RANGE.search(t)
+    if m:
+        return f"{m.group(1)}–{m.group(2)}"
+    m = re.search(r"码[数子]?\s*[:：]?\s*((?:\d{2,3}\s*/\s*)+\d{2,3})", t)  # «码数：46/48/50/52»
+    if m:
+        nums = re.findall(r"\d{2,3}", m.group(1))
+        return f"{nums[0]}–{nums[-1]}"
+    return ""
+
+
 def _load_seen():
     try:
         return json.loads(SEEN_FILE.read_text("utf-8"))
@@ -355,6 +427,27 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
         jw = jewelry_kind(cfg, text)
         if not jw:
             return {"ok": True, "skipped": True, "reason": "тип бижутерии не понятен"}
+    is_pen = str(line.get("template") or "").startswith("pens")
+    if is_pen:  # ручки: вид по описанию; браслеты, часы и пр. из того же альбома не берём
+        import unicodedata
+        text = unicodedata.normalize("NFKC", text)
+        text = re.sub(r"mont\s*blanc", "Montblanc", text, flags=re.I)  # «Mont Blanc» → один бренд, без повтора в названии
+        jw = pen_kind(cfg, text)
+        if not jw:
+            return {"ok": True, "skipped": True, "reason": "не ручка"}
+        is_jw = True  # дальше — как бижутерия: без размера, повтор только по файлам фото, вид в info.txt
+    is_suit = str(line.get("template") or "") == "suits"
+    suit_size = ""
+    if is_suit:  # костюмы: футболки, шорты, пуховики из того же альбома не берём; размер — буквенный
+        import unicodedata
+        text = unicodedata.normalize("NFKC", text)
+        if not re.search(SUIT_RX, text, re.I):
+            return {"ok": True, "skipped": True, "reason": "не костюм"}
+        if re.search(SUMMER_RX, text, re.I) or gid in skip_ids():
+            return {"ok": True, "skipped": True, "reason": "не костюм (летний комплект)"}
+        suit_size = cloth_size(text)
+        jw = ("suits", "Костюм", None)
+        is_jw = True
     bad = None if is_case else skip_brand(cfg, text)
     if bad:
         return {"ok": True, "skipped": True, "reason": "ненужный бренд", "brand": bad}
@@ -362,14 +455,16 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
     price_zl = None
     rules = None if (is_case or is_jw) else price_rules(cfg, shop)
     if jw:
-        price_zl = jw[2]
+        price_zl = jw[2]  # у ручек None, если в config.json нет "pen_prices" — тогда цена очереди
     if rules:  # у этого каталога цена считается по таблице юани → злотые
         cny = cny_price(item, text)
         price_zl = map_price(rules, cny) if cny else None
         if price_zl is None and item.get("price_strict"):
             return {"ok": True, "skipped": True, "reason": "нет цены" if not cny else "цена вне таблицы", "cny": cny}
-    if is_case or is_jw:  # чехлы и бижутерия: размер не берём
+    if is_case or is_jw:  # чехлы и бижутерия: размер не берём (у костюмов — буквенный, ниже)
         sizes, need_size = [], False
+        if suit_size:
+            sizes = [suit_size]
     else:
         sizes = parse_sizes(text)
     if need_size and not sizes:
@@ -402,6 +497,10 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
         rest = [w for w in (name if name != "Товар" else "").split()
                 if w.lower().strip("*") not in {"ch", "chane", "nel", "cd", "vca", "hw", "apm", "yb", "ss", "cnc", "dio"}
                 and not (full and w.lower() in full.lower().split())]
+        if is_suit:  # «ss» (сезон 26ss), размеры «XXXL», «M-XXXL» в название папки не нужны — размер допишется сам
+            rest = [w for w in rest if not re.fullmatch(r"(?i)ss|aw|fw|new|[xsml]{1,5}|\d?xl|[xsml]{1,4}-[xsml]{1,5}", w)]
+        if is_pen:  # «Pen», «Ballpoint» и т.п. в название папки не нужны — вид уже в начале
+            rest = [w for w in rest if not re.fullmatch(r"(?i)pens?|ball\s?point|roller(?:ball)?|fountain|ink", w)]
         name = " ".join([jw[1]] + ([full] if full else []) + rest)
     if is_case:
         from .templates import short_models, compact_models
@@ -436,7 +535,7 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
         return {"ok": False, "error": "не скачалось ни одного фото" + (f" ({errors[0]})" if errors else "")}
     info = []
     if sizes:
-        info.append("размер: " + "\\".join(sizes) + " cm")
+        info.append("размер: " + "\\".join(sizes) + ("" if is_suit else " cm"))
     if price_zl:
         info.append(f"цена: {price_zl:g}")
     if jw:
@@ -451,6 +550,8 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
         from .cn_text import drop_photos
         rm, left, sample = drop_photos(tmp, log)
         min_clean = int(cfg.get("szwego_min_clean_photos", 3) or 1)
+        if is_pen:  # у ручек в посте обычно 4 фото — хватит 2 чистых
+            min_clean = min(min_clean, int(cfg.get("pen_min_clean_photos", 2) or 1))
         if rm and left < min_clean:
             shutil.rmtree(tmp, ignore_errors=True)
             with _lock:

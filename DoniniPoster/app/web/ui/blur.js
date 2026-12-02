@@ -17,6 +17,10 @@ function drawBlur(){
         <div class="field">&nbsp;<div class="row"><button class="primary" id="blAdd">🫥 Замылить</button><button id="blPause">⏸ Пауза</button></div></div>
       </div>
       <div class="small muted" style="margin-top:6px">Ещё способ: в очереди отметьте товары галочками → «🫥 Замылить бренд».</div>
+      <div class="row" style="margin-top:12px;align-items:flex-end;gap:8px">
+        <label class="field" style="margin:0">Замыленные товары класть в очередь
+          <select id="blTo"><option value="">— оставлять в своей очереди —</option>${qs.map(q => `<option value="${esc(q.id)}">${esc(q.name)}</option>`).join("")}</select></label>
+        <button id="blMoveNow" title="Переложить в эту очередь товары, которые уже замылены">➡ Переложить уже готовые</button></div>
       <div class="field" style="margin-top:12px">Замыливать сами все новые товары этих очередей</div>
       <div class="checks">${qs.map(q => `<label><input type="checkbox" data-blauto="${esc(q.id)}" ${q.blur_brand ? "checked" : ""}>${esc(q.name)}</label>`).join("")}</div>
     </div>
@@ -29,6 +33,11 @@ function drawBlur(){
     const r = await act(() => post("/api/blur/add", {codes, line}));
     if(r){ toast(`🫥 На замыливание: ${r.count}`); $("#blCodes").value = ""; $("#blLine").value = ""; BL.sig = ""; blLoad(); }
   };
+  $("#blTo").onchange = async () => { const r = await act(() => post("/api/blur/to_line", {line: $("#blTo").value}));
+    if(r) toast($("#blTo").value ? "Готовые после замыливания пойдут в эту очередь" : "Готовые остаются в своей очереди"); };
+  $("#blMoveNow").onclick = async () => { const to = $("#blTo").value; if(!to) return toast("Сначала выберите очередь", true);
+    if(!confirm("Переложить все уже замыленные товары в эту очередь? Они начнут выставляться на её сайты.")) return;
+    const r = await act(() => post("/api/blur/to_line", {line: to, now: true})); if(r){ toast(`➡ Переложено: ${r.moved}`); BL.sig = ""; blLoad(); } };
   $("#blPause").onclick = async () => { await act(() => post("/api/blur/pause", {on: !(BL.data && BL.data.paused)})); BL.sig = ""; blLoad(); };
   $("#blClear").onclick = async () => { const r = await act(() => post("/api/blur/forget", {all_done: true})); if(r){ toast(`Убрано из списка: ${r.count}`); BL.sig = ""; blLoad(); } };
   $$("[data-blauto]").forEach(c => c.onchange = async () => {
@@ -49,6 +58,7 @@ async function blLoad(){
   BL.data = r;
   const n = $("#nBlur"); if(n){ n.textContent = r.left || ""; n.classList.toggle("hidden", !r.left); }
   if(!$("#blList")) return;
+  if($("#blTo") && document.activeElement !== $("#blTo")) $("#blTo").value = r.to_line || "";
   $("#blPause").textContent = r.paused ? "▶ Продолжить" : "⏸ Пауза";
   $("#blPause").classList.toggle("go", r.paused);
   const done = r.rows.filter(x => x.status === "done").length, err = r.rows.filter(x => x.status === "error").length;

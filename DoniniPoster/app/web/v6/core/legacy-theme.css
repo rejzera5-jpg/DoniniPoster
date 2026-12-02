@@ -1,0 +1,58 @@
+/* Тема окна 6.0 для старых разделов 5.0, открытых внутри /v6 (Аккаунты, Журнал, Настройки…).
+   Подключается только в iframe из core.js (Legacy.frame), поэтому окно 5.0 «/» и телефон «/m» не меняются.
+   Цвета берутся из app/web/v6/core/theme.css. */
+html[data-theme=light]{
+  --bg:#F3F4F6; --side:#FFFFFF; --surface:#FFFFFF; --surface-2:#F8F9FA; --surface-3:#ECEEF1; --surface-4:#E2E5EA;
+  --text:#1D232E; --muted:#5B6474; --border:#E2E5EA;
+  --accent:#17795E; --accent-ink:#FFFFFF; --accent-soft:#E3F2EC;
+  --ok:#17795E; --ok-soft:#E3F2EC; --err:#C2413A; --err-soft:#FBE7E5; --run:#2F6FC4; --run-soft:#E4EEFA;
+  --warn:#B07D22; --warn-soft:#F7EEDB;
+  --strong:#1D232E; --soft-ink:#3C4452; --go:#17795E; --go-ink:#FFFFFF; --go-line:#17795E; --red:#C2413A;
+  --sel:#EEF6F2; --ovbg:rgba(20,24,32,.45);
+}
+html[data-theme=dark]{
+  --bg:#13161C; --side:#1A1E26; --surface:#1A1E26; --surface-2:#20252F; --surface-3:#272D38; --surface-4:#2F3642;
+  --text:#E6E9EF; --muted:#A3ABBA; --border:#2A303B;
+  --accent:#3DB48A; --accent-ink:#0D2219; --accent-soft:#173A2E;
+  --ok:#3DB48A; --ok-soft:#173A2E; --err:#E46A62; --err-soft:#3D1F1D; --run:#7FB0F0; --run-soft:#1A2A40;
+  --warn:#D9A44A; --warn-soft:#3A2E17;
+  --strong:#FFFFFF; --soft-ink:#C9CFD9; --go:#1F6B50; --go-ink:#E3F7EE; --go-line:#2B8565; --red:#E5484D;
+  --sel:#1C2A27; --ovbg:rgba(5,7,10,.7);
+}
+html[data-theme] body{font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+
+/* общие кнопки и переключатели */
+html[data-theme] button.go, html[data-theme] .big.go{background:var(--go);color:var(--go-ink);border-color:var(--go-line)}
+html[data-theme] button.go:hover, html[data-theme] .big.go:hover{background:var(--go);filter:brightness(1.1)}
+html[data-theme] button.primary{color:var(--accent-ink)}
+html[data-theme] .nav{color:var(--soft-ink)}
+html[data-theme] .nav.on, html[data-theme] .seg button.on, html[data-theme] .tabs button.on{color:var(--strong)}
+html[data-theme] .subnav button.on, html[data-theme] .chipbar button.on{color:var(--accent)}
+html[data-theme] .ov{background:var(--ovbg)}
+html[data-theme] .toast{color:#fff}
+html[data-theme] .bulk{background:var(--sel)}
+html[data-theme] .qcard.run{border-color:var(--go-line)}
+html[data-theme] .qchip.ok{border-color:var(--ok)} html[data-theme] .qchip.no{border-color:var(--err)}
+html[data-theme=light] .menu .pop{box-shadow:0 10px 30px rgba(20,24,32,.15)}
+html[data-theme=light] .spin{border-color:rgba(0,0,0,.12);border-top-color:var(--accent)}
+
+/* Аккаунты и входящие */
+html[data-theme] .nav .n.red, html[data-theme] .acnt{background:var(--red);color:#fff}
+html[data-theme] .rdot{background:var(--red);box-shadow:0 0 0 3px color-mix(in srgb,var(--red) 22%,transparent)}
+html[data-theme] .amsg.new{border-left-color:var(--red)}
+html[data-theme] .aacct.on{background:var(--sel)}
+html[data-theme] .asetup span{color:var(--soft-ink)}
+html[data-theme] .amsg p{color:var(--soft-ink)}
+html[data-theme] .asite.all b{color:var(--strong)}
+html[data-theme] .badge.acc{color:var(--strong)}
+html[data-theme] .areply .qr{color:var(--soft-ink)}
+html[data-theme] .aquick{border-color:color-mix(in srgb,var(--accent) 40%,transparent)}
+html[data-theme] .aquick.in, html[data-theme] .wzstep.ok .wzn{background:var(--go);color:var(--go-ink);border-color:var(--go-line)}
+html[data-theme] .wzstep.ok{border-color:var(--go-line)}
+html[data-theme] .agroup.unread{border-color:color-mix(in srgb,var(--red) 45%,transparent)}
+html[data-theme=light] .ascroll .asite.on, html[data-theme=light] .aid, html[data-theme=light] .amsg, html[data-theme=light] .aacct{box-shadow:0 1px 2px rgba(20,24,32,.05)}
+
+/* Настройки внутри 6.0: разделы — вкладками окна 6.0, свои заголовок и меню 5.0 не нужны */
+html[data-theme] #page-settings > h1, html[data-theme] #setNav{display:none}
+html[data-theme] .card{border-radius:12px}
+html[data-theme=light] .card{box-shadow:0 1px 2px rgba(20,24,32,.05)}

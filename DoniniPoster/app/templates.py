@@ -97,7 +97,7 @@ for _k, _v in TYPE_NOUNS.items():
 
 TYPE_MATERIAL_KEY = {"wallets": "leather", "belts": "leather", "hats": "wool", "scarves": "silk", "sportbags": "quality",
                      "ties": "silk", "shoes": "leather", "swimsuits": "quality", "downjackets": "down", "caps": "quality"}
-TYPE_LABELS = {"bags": "Сумки", "wallets": "Кошельки", "belts": "Ремни", "hats": "Шапки", "scarves": "Шарфы",
+TYPE_LABELS = {"bags": "Сумки (стандарт Donini)", "wallets": "Кошельки", "belts": "Ремни", "hats": "Шапки", "scarves": "Шарфы",
                "sportbags": "Спортивные сумки", "ties": "Галстуки", "shoes": "Обувь", "swimsuits": "Купальники",
                "downjackets": "Пуховики", "caps": "Кепки"}
 
@@ -290,6 +290,82 @@ for _i, _k in enumerate(JEWELRY_KINDS):
     BUILT_IN[_k]["BE"] = BUILT_IN[_k]["NL"]
     TYPE_LABELS[_k] = JEWELRY_LABELS[_i]
 
+# ---- Ручки: перьевая / роллер / шариковая / общее (вид ставится товару при скачивании из WeChat) ----
+PEN_NOUNS = {  # перьевая ручка, роллер, шариковая, общее (в посте несколько видов или вид не написан)
+    "PL": ("Pióro wieczne", "Pióro kulkowe", "Długopis", "Długopis i pióro"),
+    "HU": ("Töltőtoll", "Rollertoll", "Golyóstoll", "Toll"),
+    "DE": ("Füllfederhalter", "Tintenroller", "Kugelschreiber", "Schreibgerät"),
+    "ES": ("Pluma estilográfica", "Bolígrafo roller", "Bolígrafo", "Bolígrafo y pluma"),
+    "NL": ("Vulpen", "Rollerpen", "Balpen", "Pen"),
+    "PT": ("Caneta-tinteiro", "Caneta roller", "Esferográfica", "Caneta"),
+    "RO": ("Stilou", "Pix roller", "Pix", "Pix și stilou"),
+    "HR": ("Nalivpero", "Roler olovka", "Kemijska olovka", "Olovka"),
+    "CZ": ("Plnicí pero", "Roller", "Kuličkové pero", "Pero"),
+    "GR": ("Πένα", "Στυλό roller", "Στυλό διαρκείας", "Στυλό"),
+}
+PEN_BODY = {
+    # PL — как у ручек на doninisklep.com (товар «Luksusowy długopis w pudełku, prezent»), без бренда — подходит к любой ручке
+    "PL": "Luksusowy długopis w pudełku – elegancki dodatek dla niej i dla niego.\n\nMateriał: wysokiej jakości metal, lakier\nW zestawie: markowe pudełko i dokumenty\nDostawa około 14 dni\n\nJakość jest doskonała\nZdjęcia rzeczywistego produktu!\nZapraszamy do naszego sklepu internetowego w Instagram doninisklep\nPłatność za pobraniem lub na konto bankowe\nIdealny na prezent dla kobiety i mężczyzny !!!",
+    "HU": "Anyag: kiváló minőségű fém, lakk\nA szett tartalmaz egy márkás dobozt és dokumentumokat\n\nA fotók valódiak!\n\nA minőség kiváló!\n\nAjándéknak is tökéletes!!!\n\nSzállítás 2–4 héten belül",
+    "DE": "Material: hochwertiges Metall, Lack\nIm Lieferumfang enthalten: originale Markenbox und Dokumente.\nLieferzeit: ca. 14 Tage.\nHervorragende Qualität.\nFotos vom tatsächlichen Produkt!\n\nZahlung per Nachnahme oder per Banküberweisung.\nIdeal als Geschenk!",
+    "ES": "Material: metal de alta calidad, laca\nIncluye caja de la marca y documentación\nEntrega: Aprox. 4-5 días\nExcelente calidad\n¡Foto real!\n\nEnvío a cualquier país.",
+    "NL": "Materiaal: hoogwaardig metaal, lak\nInclusief: originele merkdoos en documentatie.\nLevertijd: ongeveer 14 dagen.\nUitstekende kwaliteit.\nFoto's van het echte product!\n\nBetaling onder rembours of via bankoverschrijving.\nIdeaal als cadeau!",
+    "PT": "Material: metal de alta qualidade, laca\nInclui: caixa original da marca e documentos.\nPrazo de entrega: aproximadamente 14 dias.\nQualidade excelente.\nFotos do produto real!\nPagamento à cobrança ou por transferência bancária.\nIdeal para oferecer como presente!",
+    "RO": "Material: metal de calitate superioară, lac\nInclude: cutie originală a mărcii și documente.\nTermen de livrare: aprox. 14 zile.\nCalitate excelentă.\nFotografii reale ale produsului!\n\nPlata ramburs sau prin transfer bancar.\nIdeal ca cadou!",
+    "HR": "Materijal: kvalitetan metal, lak\nUključeno: originalna kutija marke i dokumenti.\nRok isporuke: oko 14 dana.\nOdlična kvaliteta.\nStvarne fotografije proizvoda!\n\nPlaćanje pouzećem ili bankovnim transferom.\nIdealno za poklon!",
+    "CZ": "Materiál: kvalitní kov, lak\nSoučástí balení: originální krabička značky a dokumenty.\nDoba dodání: cca 14 dní.\nVynikající kvalita.\nSkutečné fotografie produktu!\n\nPlatba na dobírku nebo bankovním převodem.\nIdeální jako dárek!",
+    "GR": "Υλικό: μέταλλο υψηλής ποιότητας, λάκα\nΠεριλαμβάνει: αυθεντικό κουτί της μάρκας και έγγραφα.\nΧρόνος παράδοσης: περίπου 14 ημέρες.\nΕξαιρετική ποιότητα.\nΠραγματικές φωτογραφίες του προϊόντος!\n\nΠληρωμή με αντικαταβολή ή με τραπεζική μεταφορά.\nΙδανικό για δώρο!",
+}
+PEN_KINDS = ["pens_fountain", "pens_rollerball", "pens_ballpoint", "pens"]
+PEN_LABELS = ["Ручки: перьевые", "Ручки: роллеры", "Ручки: шариковые", "Ручки"]
+
+
+PEN_TITLE_PL = "Luksusowy długopis w pudełku, prezent"  # одно название для всех видов ручек (как на doninisklep.com)
+
+
+def _pen(lang, i):
+    noun = PEN_NOUNS[lang][i]
+    if lang == "PL":  # бренд (если сайт пишет бренд в название) — в начале: «Cartier Luksusowy długopis…»
+        return {"title": lambda b: f"{b} {PEN_TITLE_PL}" if b else PEN_TITLE_PL,
+                "body": lambda s, r=PEN_BODY[lang]: r}
+    return {"title": lambda b, n=noun: f"{n} {b}".strip() if b else n,
+            "body": lambda s, r=PEN_BODY[lang]: r}
+
+
+# Один шаблон «Ручки» на все ручки (чтобы было понятно, что править). Старые виды pens_fountain/… — синонимы «pens».
+BUILT_IN["pens"] = {lang: _pen(lang, 3) for lang in PEN_NOUNS}
+BUILT_IN["pens"]["AT"] = BUILT_IN["pens"]["DE"]
+BUILT_IN["pens"]["BE"] = BUILT_IN["pens"]["NL"]
+TYPE_LABELS["pens"] = "Ручки"
+TYPE_ALIASES = {k: "pens" for k in PEN_KINDS[:3]}
+
+# ---- Костюмы (комплект: кофта/куртка + брюки, из WeChat). Размер — буквенный («M–3XL»), строка «Rozmiar» ----
+SUIT_TEXT = {  # (название, подпись размера, остальной текст)
+    "PL": ("Komplet dresowy: bluza i spodnie", "Rozmiar", "Materiał: wysokiej jakości tkanina\nW zestawie: góra i spodnie (komplet)\nDostawa około 14 dni\n\nJakość jest doskonała\nZdjęcia rzeczywistego produktu!\nZapraszamy do naszego sklepu internetowego w Instagram doninisklep\nPłatność za pobraniem lub na konto bankowe\nIdealny na prezent !!!"),
+    "HU": ("Szabadidő szett: felső és nadrág", "Méret", "Anyag: kiváló minőségű anyag\nA szett tartalma: felső és nadrág\n\nA fotók valódiak!\n\nA minőség kiváló!\n\nAjándéknak is tökéletes!!!\n\nSzállítás 2–4 héten belül"),
+    "DE": ("Trainingsanzug: Jacke und Hose", "Größe", "Material: hochwertiger Stoff\nIm Set: Oberteil und Hose\nLieferzeit: ca. 14 Tage.\nHervorragende Qualität.\nFotos vom tatsächlichen Produkt!\n\nZahlung per Nachnahme oder per Banküberweisung.\nIdeal als Geschenk!"),
+    "ES": ("Conjunto chaqueta y pantalón", "Talla", "Material: tejido de alta calidad\nIncluye: parte de arriba y pantalón\nEntrega: Aprox. 4-5 días\nExcelente calidad\n¡Foto real!\n\nEnvío a cualquier país."),
+    "NL": ("Trainingspak: vest en broek", "Maat", "Materiaal: hoogwaardige stof\nIn de set: bovenstuk en broek\nLevertijd: ongeveer 14 dagen.\nUitstekende kwaliteit.\nFoto's van het echte product!\n\nBetaling onder rembours of via bankoverschrijving.\nIdeaal als cadeau!"),
+    "PT": ("Conjunto casaco e calças", "Tamanho", "Material: tecido de alta qualidade\nInclui: parte de cima e calças\nPrazo de entrega: aproximadamente 14 dias.\nQualidade excelente.\nFotos do produto real!\nPagamento à cobrança ou por transferência bancária.\nIdeal para oferecer como presente!"),
+    "RO": ("Trening: bluză și pantaloni", "Mărime", "Material: țesătură de calitate superioară\nSetul include: bluză și pantaloni\nTermen de livrare: aprox. 14 zile.\nCalitate excelentă.\nFotografii reale ale produsului!\n\nPlata ramburs sau prin transfer bancar.\nIdeal ca cadou!"),
+    "HR": ("Trenirka komplet: gornji dio i hlače", "Veličina", "Materijal: kvalitetna tkanina\nU kompletu: gornji dio i hlače\nRok isporuke: oko 14 dana.\nOdlična kvaliteta.\nStvarne fotografije proizvoda!\n\nPlaćanje pouzećem ili bankovnim transferom.\nIdealno za poklon!"),
+    "CZ": ("Tepláková souprava: mikina a kalhoty", "Velikost", "Materiál: kvalitní látka\nV sadě: vršek a kalhoty\nDoba dodání: cca 14 dní.\nVynikající kvalita.\nSkutečné fotografie produktu!\n\nPlatba na dobírku nebo bankovním převodem.\nIdeální jako dárek!"),
+    "GR": ("Σετ φόρμας: ζακέτα και παντελόνι", "Μέγεθος", "Υλικό: ύφασμα υψηλής ποιότητας\nΣτο σετ: πάνω μέρος και παντελόνι\nΧρόνος παράδοσης: περίπου 14 ημέρες.\nΕξαιρετική ποιότητα.\nΠραγματικές φωτογραφίες του προϊόντος!\n\nΠληρωμή με αντικαταβολή ή με τραπεζική μεταφορά.\nΙδανικό για δώρο!"),
+}
+
+
+def _suit(lang):
+    noun, size_label, rest = SUIT_TEXT[lang]
+    # бренд — в начале названия, как у ручек: «Dior Komplet dresowy: bluza i spodnie»
+    return {"title": lambda b, n=noun: f"{b} {n}" if b else n,
+            "body": lambda s, sl=size_label, r=rest: (f"{sl}: {s}\n" if s else "") + r}
+
+
+BUILT_IN["suits"] = {lang: _suit(lang) for lang in SUIT_TEXT}
+BUILT_IN["suits"]["AT"] = BUILT_IN["suits"]["DE"]
+BUILT_IN["suits"]["BE"] = BUILT_IN["suits"]["NL"]
+TYPE_LABELS["suits"] = "Костюмы"
+
 # ---- Валюты (снимок курсов как в Donini, можно поменять в настройках) ----
 DEFAULT_RATES = {"EUR": 0.228504, "HUF": 84.103327, "RON": 1.210063, "CZK": 5.589892}
 LANG_CURRENCY = {"HU": "HUF", "DE": "EUR", "PT": "EUR", "ES": "EUR", "NL": "EUR", "PL": "PLN", "RO": "RON", "HR": "EUR", "CZ": "CZK",
@@ -339,13 +415,13 @@ def decode_donini_code(text):
 
 
 SIZE_LINE_RE = __import__("re").compile(
-    r"^(\s*(?:méretek|méret|Größe|Grösse|Tamanho|Tamaño|Afmetingen|Rozmiar|Wymiary|Dimensiuni|Veličina|Velikost|Rozměry|Μέγεθος|Size|Размер|Telefon típusa|Passend für|Compatível com|Compatible con|Geschikt voor|Model telefonu|Compatibil cu|Za model|Pro model|Συμβατό με|Модель)\s*:\s*).*$",
+    r"^(\s*(?:méretek|méret|Größe|Grösse|Tamanho|Tamaño|Talla|Mărime|Afmetingen|Rozmiar|Wymiary|Dimensiuni|Veličina|Velikost|Rozměry|Μέγεθος|Size|Размер|Telefon típusa|Passend für|Compatível com|Compatible con|Geschikt voor|Model telefonu|Compatibil cu|Za model|Pro model|Συμβατό με|Модель)\s*:\s*).*$",
     __import__("re").IGNORECASE | __import__("re").MULTILINE)
 
 
 # вся строка с размером (без захвата следующей строки) — убирается, когда размера у товара нет
 SIZE_LINE_DROP_RE = __import__("re").compile(
-    r"^[ \t]*(?:méretek|méret|Größe|Grösse|Tamanho|Tamaño|Afmetingen|Rozmiar|Wymiary|Dimensiuni|Veličina|Velikost|Rozměry|Μέγεθος|Size|Размер|Telefon típusa|Passend für|Compatível com|Compatible con|Geschikt voor|Model telefonu|Compatibil cu|Za model|Pro model|Συμβατό με|Модель)[ \t]*:[^\n]*(?:\n|$)",
+    r"^[ \t]*(?:méretek|méret|Größe|Grösse|Tamanho|Tamaño|Talla|Mărime|Afmetingen|Rozmiar|Wymiary|Dimensiuni|Veličina|Velikost|Rozměry|Μέγεθος|Size|Размер|Telefon típusa|Passend für|Compatível com|Compatible con|Geschikt voor|Model telefonu|Compatibil cu|Za model|Pro model|Συμβατό με|Модель)[ \t]*:[^\n]*(?:\n|$)",
     __import__("re").IGNORECASE | __import__("re").MULTILINE)
 
 
@@ -410,6 +486,7 @@ def _apply_overrides(type_id, lang, size, code, brand, title, body):
 
 def build_texts(type_id, lang, size, code, brand="", custom=None):
     """Возвращает (название, описание) ровно как в Donini Manager (с его правками в карточках)."""
+    type_id = TYPE_ALIASES.get(type_id, type_id)
     if type_id == "phonecases":
         size = ""  # чехлы — универсальный текст, без модели/размера
     title, body = _build_texts_base(type_id, lang, size, code, brand, custom)

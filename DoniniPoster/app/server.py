@@ -24,7 +24,7 @@ NO_PRICE = "Нет цены — впишите цену в очереди (бе�
 def create_app(engine):
     app = FastAPI(title="Donini Poster")
     # помощник в вашем браузере (olx.pl и т.д.) обращается к программе на этом компьютере
-    app.add_middleware(CORSMiddleware, allow_origin_regex=r"https://([a-z0-9-]+\.)*(olx\.(pl|ro|pt|bg|ua|kz|uz)|sbazar\.cz|jofogas\.hu|vatera\.hu|kleinanzeigen\.de|marktplaats\.nl|milanuncios\.com)",
+    app.add_middleware(CORSMiddleware, allow_origin_regex=r"https://([a-z0-9-]+\.)*(olx\.(pl|ro|pt|bg|ua|kz|uz)|sbazar\.cz|jofogas\.hu|vatera\.hu|kleinanzeigen\.de|marktplaats\.nl|milanuncios\.com|wallapop\.com)",
                        allow_methods=["*"], allow_headers=["*"])
 
     _ext_seen = {}
@@ -77,9 +77,14 @@ def create_app(engine):
             "today": engine.today_count(s["id"]),
         }
 
+    # с версии 6.0 главное окно — новое (app/web/v6), прежнее окно 5.0 — по «/v5» (оно же открыто внутри 6.0 для Аккаунтов и Настроек)
     @app.get("/", response_class=HTMLResponse)
     async def index():
-        return (WEB / "index.html").read_text("utf-8")
+        return HTMLResponse((WEB / "v6" / "index.html").read_text("utf-8"), headers={"Cache-Control": "no-store"})
+
+    @app.get("/v5", response_class=HTMLResponse)
+    async def index_v5():
+        return HTMLResponse((WEB / "index.html").read_text("utf-8"), headers={"Cache-Control": "no-store"})
 
     @app.get("/ui/{name}")
     async def ui_file(name: str):
@@ -88,6 +93,21 @@ def create_app(engine):
             raise HTTPException(404)
         mt = {".js": "text/javascript", ".css": "text/css"}.get(f.suffix, "application/octet-stream")
         return FileResponse(f, media_type=mt + ("; charset=utf-8" if f.suffix in (".js", ".css") else ""), headers={"Cache-Control": "no-store"})
+
+    # окно 6.0 (то же самое, что «/»)
+    V6 = WEB / "v6"
+
+    @app.get("/v6", response_class=HTMLResponse)
+    async def v6_index():
+        return HTMLResponse((V6 / "index.html").read_text("utf-8"), headers={"Cache-Control": "no-store"})
+
+    @app.get("/v6/{path:path}")
+    async def v6_file(path: str):
+        f = (V6 / path).resolve()
+        if not f.is_file() or V6.resolve() not in f.parents:
+            raise HTTPException(404)
+        mt = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".html": "text/html; charset=utf-8"}.get(f.suffix, None)
+        return FileResponse(f, media_type=mt, headers={"Cache-Control": "no-store"})
 
     @app.get("/old", response_class=HTMLResponse)
     async def classic():
@@ -381,6 +401,8 @@ def create_app(engine):
     # категория товара на сайте → вид товара в программе (с нужным шаблоном текста); нет такого — создаём
     AUTO_KINDS = [
         (r"чехл|etui|\bcase|obudow", "phonecases", "Чехлы"),
+        (r"ручк|długopis|piór|\bpen\b|stylo", "pens", "Ручки"),
+        (r"костюм|komplet|dres(?!s)|tracksuit", "suits", "Костюмы"),
         (r"кеп|czapk\w* z daszk|daszk|\bcap", "caps", "Кепки"),
         (r"галст|krawat|\btie", "ties", "Галстуки"),
         (r"кошел|portfel|portmon|wallet", "wallets", "Кошельки"),
@@ -1967,6 +1989,122 @@ def create_app(engine):
                 engine.log(f"ℹ️ У {own} товаров в очереди свой текст (✏️) — он важнее шаблона. Чтобы взять новый шаблон: «🧾 Тексты по шаблону»")
         return {"ok": True, "changed": changed, "rev": _h.md5(new.encode("utf-8")).hexdigest()[:12]}
 
+    # ---------- текст шаблона прямо из окна 6.0 (из очереди или со страницы «Тексты») ----------
+    # Правка пишется туда же и в том же виде, что и правка карточки в Donini Manager (data/manager_overrides.json).
+    def _tpl_sample_size(ln):
+        return "" if ln.get("template") == "phonecases" else (ln.get("default_size") or "26*16 cm")
+
+    def _tpl_ov():
+        import json as _json
+        f = C.DATA / "manager_overrides.json"
+        try:
+            return _json.loads(f.read_text("utf-8")) if f.exists() else {}
+        except Exception:
+            return {}
+
+    def _tpl_label(tpl):
+        return next((t["label"] for t in list_types(engine.cfg.get("custom_templates", [])) if t["id"] == tpl), None)
+
+    def _tpl_text(tpl, size, lines):
+        """Тексты шаблона по всем языкам; сначала языки сайтов этих очередей."""
+        ov = _tpl_ov()
+        langs = []
+        for ln in lines:
+            for sid in ln.get("sites") or []:
+                s = C.get_site(sid)
+                if not s or not s.get("lang"):
+                    continue
+                x = next((y for y in langs if y["lang"] == s["lang"]), None)
+                if not x:
+                    x = {"lang": s["lang"], "sites": []}
+                    langs.append(x)
+                if s["name"] not in x["sites"]:
+                    x["sites"].append(s["name"])
+        langs += [{"lang": c, "sites": []} for c in ALL_LANGS if c not in [y["lang"] for y in langs]]
+        out = []
+        for x in langs:
+            key = f"{tpl}:{x['lang']}"
+            try:
+                t, b = build_texts(tpl, x["lang"], size, "", custom=engine.cfg.get("custom_templates"))
+            except Exception as e:
+                t, b = "", f"(шаблон не найден: {e})"
+            out.append({"lang": x["lang"], "country": LANG_NAMES.get(x["lang"], x["lang"]), "sites": x["sites"], "title": t, "body": b,
+                        "edited": key in (ov.get("titleOverrides") or {}) or key in (ov.get("bodyOverrides") or {})})
+        ids = {ln["id"] for ln in lines}
+        n_own = sum(1 for p in engine.state["products"].values()
+                    if p.get("line") in ids and p["status"] != "archived" and (p.get("texts") or p.get("template")))
+        return {"template": tpl, "label": _tpl_label(tpl) or tpl, "size": size,
+                "used_by": [l["name"] for l in engine.cfg["lines"] if l.get("template") == tpl], "own": n_own, "langs": out}
+
+    def _tpl_save(tpl, size, d, where, lines):
+        """{langs: {DE: {title, body} | {reset: true}}, apply: bool} — apply: у товаров этих очередей убрать свой текст и свой шаблон."""
+        import json as _json
+        ov = _tpl_ov()
+        to, bo = dict(ov.get("titleOverrides") or {}), dict(ov.get("bodyOverrides") or {})
+        changed = 0
+        for lang, v in (d.get("langs") or {}).items():
+            if lang not in ALL_LANGS or not isinstance(v, dict):
+                continue
+            key = f"{tpl}:{lang}"
+            if v.get("reset"):
+                changed += bool(to.pop(key, None) is not None) + bool(bo.pop(key, None) is not None)
+                continue
+            try:
+                t, b = build_texts(tpl, lang, size, "", custom=engine.cfg.get("custom_templates"))
+            except Exception:
+                t, b = "", ""
+            title, body = " ".join((v.get("title") or "").split()), (v.get("body") or "").replace("\r\n", "\n").rstrip()
+            if title and title != " ".join(t.split()):
+                to[key] = {"base": title, "brand": ""}; changed += 1
+            if body and body != b.replace("\r\n", "\n").rstrip():
+                bo[key] = {"text": body, "size": size}; changed += 1
+        if changed:
+            (C.DATA / "manager_overrides.json").write_text(_json.dumps({"titleOverrides": to, "bodyOverrides": bo}, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+            engine.log(f"🧾 Текст шаблона «{tpl}» поправлен {where}")
+        applied = 0
+        if d.get("apply"):
+            ids = {ln["id"] for ln in lines}
+            for p in engine.state["products"].values():
+                if p.get("line") in ids and p["status"] != "archived" and (p.get("texts") or p.get("template")):
+                    p.pop("texts", None); p.pop("template", None); applied += 1
+            engine.save()
+            if applied:
+                engine.log(f"🧾 {applied} товаров снова берут текст из шаблона «{tpl}»")
+        return {"ok": True, "changed": changed, "applied": applied}
+
+    @app.get("/api/queue/{lid}/template_text")
+    async def queue_template_text(lid: str):
+        ln = engine.line(lid)
+        if not ln:
+            raise HTTPException(404, "Нет такой очереди")
+        tpl = ln.get("template") or "bags"
+        r = _tpl_text(tpl, _tpl_sample_size(ln), [ln])
+        r["used_by"] = [l["name"] for l in engine.cfg["lines"] if l.get("template") == tpl]
+        return r
+
+    @app.post("/api/queue/{lid}/template_text")
+    async def save_queue_template_text(lid: str, req: Request):
+        ln = engine.line(lid)
+        if not ln:
+            raise HTTPException(404, "Нет такой очереди")
+        return _tpl_save(ln.get("template") or "bags", _tpl_sample_size(ln), await req.json(), f"из очереди «{ln['name']}»", [ln])
+
+    def _tpl_lines(tpl):
+        if not _tpl_label(tpl):
+            raise HTTPException(404, "Нет такого шаблона")
+        lines = [l for l in engine.cfg["lines"] if l.get("template") == tpl]
+        return lines, (_tpl_sample_size(lines[0]) if lines else ("" if tpl == "phonecases" else "26*16 cm"))
+
+    @app.get("/api/template/{tpl}/text")
+    async def template_text(tpl: str):
+        lines, size = _tpl_lines(tpl)
+        return _tpl_text(tpl, size, lines)
+
+    @app.post("/api/template/{tpl}/text")
+    async def save_template_text(tpl: str, req: Request):
+        lines, size = _tpl_lines(tpl)
+        return _tpl_save(tpl, size, await req.json(), "на странице «Тексты»", lines)
+
     @app.post("/api/templates/import")
     async def import_templates(req: Request):
         data = await req.json()
@@ -2978,7 +3116,29 @@ def create_app(engine):
         return {"rows": rows[:400], "paused": bool(engine.cfg.get("blur_paused")),
                 "loop": any(t.name == "brand_blur" and t.is_alive() for t in _th.enumerate()), "beat": getattr(_bb, "BEAT", ""),
                 "left": sum(1 for r in rows if r["status"] in ("wait", "work")),
-                "auto": [l["id"] for l in engine.cfg.get("lines", []) if l.get("blur_brand")]}
+                "auto": [l["id"] for l in engine.cfg.get("lines", []) if l.get("blur_brand")],
+                "to_line": engine.cfg.get("blur_to_line") or ""}
+
+    @app.post("/api/blur/to_line")
+    async def blur_to_line(req: Request):
+        """Куда класть замыленные товары: {line: id или ""} ; {now: true} — переложить и уже готовые."""
+        from . import brand_blur
+        d = await req.json()
+        if "line" in d:
+            lid = str(d.get("line") or "")
+            if lid and not any(l["id"] == lid for l in engine.cfg["lines"]):
+                raise HTTPException(400, "Нет такой очереди")
+            cfg = C.load_config()
+            cfg["blur_to_line"] = lid
+            C.save_config(cfg)
+            engine.cfg = C.load_config()
+        n = 0
+        if d.get("now"):
+            for p in list(engine.state["products"].values()):
+                if brand_blur.move_done(engine, p):
+                    n += 1
+            engine.save()
+        return {"ok": True, "moved": n}
 
     @app.post("/api/blur/add")
     async def blur_add(req: Request):
@@ -3030,31 +3190,27 @@ def create_app(engine):
         return {"ok": True, "count": n}
 
     @app.get("/api/blur/debug")
-    async def blur_debug(path: str):
-        """Что распознано на фото (для проверки): все надписи и какие из них — бренд."""
+    async def blur_debug(path: str, brand: str = ""):
+        """Что распознано на фото (для проверки): все надписи, какие из них замажутся (brand) и рамки замыливания."""
         from . import brand_blur, cn_text
-        from PIL import Image, ImageOps
         import time as _t
         t0 = _t.time()
         def run():
-            with Image.open(path) as im0:
-                im = ImageOps.exif_transpose(im0).convert("RGB")
-            if cn_text.engine(engine.log) is None:
-                lines = brand_blur._win_ocr(im)
-                mode = "windows"
-            else:
-                mode = "rapidocr"
-                lines = [b + ("",) for b in []]
-                bx, _ = brand_blur.find_boxes(path, engine.log)
-                lines = bx
-            return mode, lines
+            mode = "windows" if cn_text.engine(engine.log) is None else "rapidocr"
+            lines = brand_blur.all_lines(path, engine.log)
+            from PIL import Image
+            with Image.open(path) as im:
+                size = im.size
+            return mode, lines, brand_blur._brand_boxes(lines, brand, size)
         try:
-            mode, lines = await asyncio.to_thread(run)
+            mode, lines, boxes = await asyncio.to_thread(run)
         except Exception as e:
             import traceback
             return {"error": f"{e.__class__.__name__}: {e}", "tb": traceback.format_exc()[-1500:]}
         return {"mode": mode, "sec": round(_t.time() - t0, 1),
-                "lines": [{"t": l[4], "brand": bool(brand_blur.is_brand_text(l[4])), "box": [round(v) for v in l[:4]]} for l in lines]}
+                "lines": [{"t": l[4], "score": round(l[5], 2), "brand": brand_blur.brand_hit(l[4], brand),
+                           "box": [round(v) for v in l[:4]]} for l in lines],
+                "blur": [{"t": b[4], "box": [round(v) for v in b[:4]]} for b in boxes]}
 
     @app.post("/api/blur/pause")
     async def blur_pause(req: Request):

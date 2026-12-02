@@ -27,7 +27,7 @@ BRANDS = [
     ("Loewe", ["loewe", "罗意威"]),
     ("Celine", ["celine", "céline", "赛琳"]),
     ("Goyard", ["goyard", "戈雅"]),
-    ("Montblanc", ["montblanc", "万宝龙"]),
+    ("Montblanc", ["montblanc", "mont blanc", "万宝龙"]),
     ("Tumi", ["tumi", "途明"]),
     ("Armani", ["armani", "阿玛尼"]),
     ("Hugo Boss", ["hugo boss", "boss"]),

@@ -192,7 +192,36 @@ td.mx{text-align:center;font-size:12px;cursor:pointer;border-left:1px solid var(
 td.mx.ok{color:var(--ok)} td.mx.ok:hover{background:var(--ok-soft)}
 td.mx.no{color:var(--err);font-weight:600} td.mx.no:hover{background:var(--err-soft)}
 td.mx.off{color:var(--surface-4);font-size:16px} td.mx.off:hover{color:var(--text);background:var(--surface-2)}
-/* ---- сводка ---- */
+/* ---- «Сайты и сценарии»: карточка на сайт ---- */
+.slist{display:flex;flex-direction:column;gap:10px}
+.scard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px 14px}
+.scard.sel{border-color:var(--accent)}
+.scard.dim .scard-n b,.scard.dim .qchip{opacity:.6}
+.scard-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.scard-n{display:flex;flex-direction:column;min-width:150px}
+.scard-n b{font-size:15px}
+.scard-q{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:stretch}
+.qchip{display:flex;flex-direction:column;align-items:flex-start;gap:1px;padding:7px 12px;border-radius:10px;text-align:left;line-height:1.25;cursor:pointer}
+.qchip b{font-weight:600;font-size:13px} .qchip small{font-size:11px;color:var(--muted)}
+.qchip.ok{background:var(--ok-soft);border:1px solid #2c5a3b;color:var(--ok)} .qchip.ok:hover{border-color:var(--ok)}
+.qchip.no{background:var(--err-soft);border:1px solid #6b3328;color:var(--err)} .qchip.no:hover{border-color:var(--err)}
+.qadd{min-width:190px;border-style:dashed;color:var(--muted);background:transparent;border-radius:10px}
+.scard-d{margin-top:12px;border-top:1px solid var(--border);padding-top:12px}
+.sw{display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-size:12px;color:var(--muted);user-select:none}
+.sw input{display:none}
+.sw i{width:34px;height:19px;border-radius:99px;background:var(--surface-4);position:relative;transition:.15s}
+.sw i:after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;transition:.15s}
+.sw input:checked+i{background:var(--ok)} .sw input:checked+i:after{left:17px}
+.sw input:checked~span{color:var(--ok)}
+.banner .todo{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+/* окно «Записать сценарий»: список очередей с прокруткой */
+.rclist{display:flex;flex-direction:column;gap:4px;max-height:min(46vh,380px);overflow-y:auto;margin-top:6px;padding:4px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}
+.rcq{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;padding:8px 10px;border-radius:8px;border:1px solid transparent;background:var(--surface);color:var(--text);flex-shrink:0}
+.rcq b{font-weight:600;font-size:13px} .rcq small{font-size:11px;color:var(--muted);text-align:right}
+.rcq:hover{border-color:var(--surface-4)}
+.rcq.on{border-color:var(--accent);background:var(--accent-soft)}
+.rcq.need small{color:var(--err)} .rcq.has small{color:var(--ok)}
+#rcFind{margin-top:4px}/* ---- сводка ---- */
 .qcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
 .qcard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:8px;cursor:pointer}
 .qcard:hover{border-color:var(--surface-4)}

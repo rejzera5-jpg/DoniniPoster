@@ -1,6 +1,7 @@
 // «Сайты и сценарии»: какой сайт в какой очереди, какая запись (сценарий) используется, бренд в названии, настройки сайта.
 // Записанные сценарии хранятся в программе: data\sites\<сайт>.json — не в браузере, поэтому при смене браузера они остаются.
 let SITE_OPEN = null;
+let MX_FIND = "";  // поиск очереди в таблице «сайты × очереди»
 PAGES.sites = { show(){ drawSitesPage(); }, refresh(){ if(!editing($("#page-sites")) && !document.querySelector(".ov")) drawSitesPage(true); } };
 const TYPE_TXT = {ext: "в моём браузере (расширение)", plugin: "в программе, без браузера", scenario: "браузер программы, в фоне", manual: "в моём браузере"};
 const CURRENCIES = ["", "EUR", "PLN", "RON", "HUF", "CZK"];
@@ -8,42 +9,59 @@ const scName = (k) => k === "default" ? "общий (все очереди)" : k
 let ROOT_PATH = "";
 api("/api/app/paths").then(p => { ROOT_PATH = p.root; }).catch(() => {});
 
-function cellFor(s, q){
-  const inQ = q.sites.includes(s.id), own = s.scenarios[q.id], gen = s.scenarios.default;
-  if(!inQ) return `<td class="mx off" data-cell="add" data-q="${q.id}" title="«${esc(s.name)}» не выставляется для «${esc(q.name)}». Нажмите, чтобы добавить">＋</td>`;
-  if(own) return `<td class="mx ok" data-cell="has" data-q="${q.id}" title="Своя запись для «${esc(q.name)}»: ${own} шагов${s.has_publish[q.id] ? "" : " (не отмечена кнопка «Опубликовать»)"}">✓ своя</td>`;
-  if(gen) return `<td class="mx ok" data-cell="has" data-q="${q.id}" title="Используется общая запись: ${gen} шагов">✓ общая</td>`;
-  return `<td class="mx no" data-cell="rec" data-q="${q.id}" title="Сайт отмечен, но запись не сделана — товары на него не пойдут. Нажмите, чтобы записать">● записать</td>`;
+// кнопка очереди внутри карточки сайта: зелёная — запись есть, красная — нужно записать
+function qChip(s, q){
+  const own = s.scenarios[q.id], gen = s.scenarios.default;
+  if(own) return `<button class="qchip ok" data-cell="has" data-q="${q.id}" title="Своя запись: ${own} шагов${s.has_publish[q.id] ? "" : " (не отмечена кнопка «Опубликовать»)"}. Нажмите — шаги, перезаписать, убрать"><b>✓ ${esc(q.name)}</b><small>своя запись${s.has_publish[q.id] ? "" : " · нет «Опубликовать»"}</small></button>`;
+  if(gen) return `<button class="qchip ok" data-cell="has" data-q="${q.id}" title="Общая запись сайта: ${gen} шагов. Нажмите — шаги, своя запись, убрать"><b>✓ ${esc(q.name)}</b><small>общая запись</small></button>`;
+  return `<button class="qchip no" data-cell="rec" data-q="${q.id}" title="Записи нет — товары этой очереди на сайт не пойдут. Нажмите, чтобы записать"><b>● ${esc(q.name)}</b><small>нужно записать</small></button>`;
+}
+function siteCard(s, qs){
+  const on = qs.filter(q => q.sites.includes(s.id)), off = qs.filter(q => !q.sites.includes(s.id));
+  const need = on.filter(q => !s.scenarios[q.id] && !s.scenarios.default).length, opened = SITE_OPEN === s.id;
+  return `<div class="scard ${s.enabled ? "" : "dim"} ${opened ? "sel" : ""}" data-site="${s.id}">
+    <div class="scard-h">
+      <div class="scard-n"><b>${esc(s.name)}</b><span class="small muted">${esc(s.lang)}${s.today ? ` · сегодня ${s.today}` : ""}${s.type === "scenario" ? " · в фоне" : ""}</span></div>
+      <label class="sw" title="${s.enabled ? "Сайт включён — объявления выставляются" : "Сайт выключен — на него ничего не выставляется"}"><input type="checkbox" data-f="enabled" ${s.enabled ? "checked" : ""}><i></i><span>${s.enabled ? "включён" : "выключен"}</span></label>
+      <button class="chip btn ${s.title_brand ? "on" : ""}" data-brand title="Писать бренд в название объявления (нажмите, чтобы переключить)">${s.title_brand ? "🏷 бренд в названии" : "без бренда в названии"}</button>
+      <span class="spacer"></span>
+      ${need ? `<span class="pill err">нужно записать: ${need}</span>` : ""}
+      <button data-sa="login" title="Открыть сайт в браузере, чтобы войти">🔑 Войти</button>
+      <button data-sa="open" class="${opened ? "primary" : ""}" title="Все настройки и записи сайта">⚙️ Настройки</button>
+    </div>
+    <div class="scard-q">
+      ${on.map(q => qChip(s, q)).join("") || `<span class="small muted">Пока ни одна очередь сюда не выставляется</span>`}
+      ${off.length ? `<select class="qadd" data-addq title="Выставлять ещё одну очередь на этот сайт"><option value="">＋ Добавить очередь…</option>${off.map(q => `<option value="${q.id}">${esc(q.name)}</option>`).join("")}</select>` : ""}
+    </div>
+    ${opened ? `<div class="scard-d"><div class="row" style="margin-bottom:8px"><b style="flex:1">⚙️ Настройки ${esc(s.name)}</b><span class="small muted">${esc(TYPE_TXT[s.type] || s.type)}</span><button class="ghost" data-sa="open">✕ Свернуть</button></div>${siteDetail(s)}</div>` : ""}
+  </div>`;
 }
 function drawSitesPage(soft){
   const box = $("#page-sites"); if(!box || page !== "sites") return;
   const qs = boardQueues().slice().sort((a, b) => (a.group !== "main") - (b.group !== "main"));
-  const boards = Q.sites.filter(s => s.type !== "plugin"), plug = Q.sites.filter(s => s.type === "plugin");
-  const open = SITE_OPEN && siteById(SITE_OPEN);
+  const used = s => qs.some(q => q.sites.includes(s.id));
+  // сначала включённые, потом те, где уже выбраны очереди, потом остальные — по алфавиту
+  const boards = Q.sites.filter(s => s.type !== "plugin").slice().sort((a, b) =>
+    (!a.enabled - !b.enabled) || (!used(a) - !used(b)) || a.name.localeCompare(b.name));
+  const plug = Q.sites.filter(s => s.type === "plugin");
+  const todo = boards.flatMap(s => qs.filter(q => q.sites.includes(s.id) && !s.scenarios[q.id] && !s.scenarios.default).map(q => [s, q]));
   const html = `<div class="row"><h1>Сайты и сценарии</h1><span class="spacer"></span>
       <button id="scFolder" title="Открыть папку, где лежат записанные сценарии">📂 Где хранятся записи</button><button class="primary" id="addSite">＋ Добавить сайт</button></div>
-    <div class="banner info"><div class="t"><b>Записи (сценарии) хранятся в самой программе</b> — в папке <code>data\\sites</code>, по одному файлу на сайт. Браузер их не хранит:
-      при смене браузера или переносе на другой компьютер (файлом переноса) записи остаются. В таблице видно, какая запись работает для каждой очереди.</div></div>
-    <div class="card" style="overflow-x:auto">
-      <table class="matrix"><tr><th>Сайт</th><th>Вкл</th><th title="Писать бренд товара в название объявления на этом сайте">Бренд в названии</th>${qs.map(q => `<th class="mxh">${esc(q.name)}</th>`).join("")}<th></th></tr>
-      ${boards.map(s => `<tr data-site="${s.id}" class="${SITE_OPEN === s.id ? "sel" : ""}">
-        <td><b>${esc(s.name)}</b><div class="small muted">${esc(s.lang)}${s.today ? ` · сегодня ${s.today}` : ""}${s.type === "scenario" ? " · в фоне" : ""}</div></td>
-        <td><input type="checkbox" data-f="enabled" ${s.enabled ? "checked" : ""} title="${s.enabled ? "Сайт включён" : "Сайт выключен — на него ничего не выставляется"}"></td>
-        <td><button class="chip btn ${s.title_brand ? "on" : ""}" data-brand title="Нажмите, чтобы переключить">${s.title_brand ? "🏷 с брендом" : "без бренда"}</button></td>
-        ${qs.map(q => cellFor(s, q)).join("")}
-        <td class="acts"><button data-sa="login" title="Открыть сайт в браузере, чтобы войти">🔑 Войти</button><button data-sa="open" class="${SITE_OPEN === s.id ? "primary" : ""}" title="Все настройки сайта">⚙️</button></td></tr>`).join("")}
-      </table>
-      <div class="row small muted" style="margin-top:10px"><span><b class="ok">✓ своя</b> — запись именно для этой очереди</span><span><b class="ok">✓ общая</b> — общая запись сайта</span>
-        <span><b class="err">● записать</b> — сайт отмечен, но записи нет</span><span><b>＋</b> — сайт для очереди не выбран (нажмите, чтобы добавить)</span></div>
-      ${plug.map(s => `<div class="row" style="margin-top:10px"><b>${esc(s.name)}</b><span class="small muted">— очередь «Мой сайт», загрузка в программе без браузера, запись не нужна.</span>
-        <button class="sm" data-goq="site">Открыть «Мой сайт»</button></div>`).join("")}
-    </div>
-    ${open ? `<div class="card" data-site="${open.id}"><div class="row" style="margin-bottom:10px"><h3 style="margin:0;flex:1">⚙️ ${esc(open.name)}</h3><span class="small muted">${esc(TYPE_TXT[open.type] || open.type)}</span><button class="ghost" data-sa="open">✕</button></div>${siteDetail(open)}</div>` : ""}`;
+    ${todo.length ? `<div class="banner warn"><div class="t"><b>Нет записи — эти товары на сайт не пойдут:</b>
+      <div class="todo">${todo.map(([s, q]) => `<button class="sm" data-rec="${s.id}|${q.id}">● ${esc(s.name)} → ${esc(q.name)}</button>`).join("")}</div></div></div>` : ""}
+    <div class="slist">${boards.map(s => siteCard(s, qs)).join("")}</div>
+    ${plug.map(s => `<div class="card row small"><b>${esc(s.name)}</b><span class="muted">— очередь «Мой сайт», загрузка в программе без браузера, запись не нужна.</span><span class="spacer"></span>
+      <button class="sm" data-goq="site">Открыть «Мой сайт»</button></div>`).join("")}
+    <div class="small muted" style="margin-top:8px">Записи (сценарии) хранятся в программе — <code>data\\sites</code>, по файлу на сайт; при смене браузера или переносе на другой компьютер они остаются.</div>`;
   if(soft && box.__h === html) return;
-  box.innerHTML = html; box.__h = html;
-  $("#addSite").onclick = addSiteModal;
+  box.innerHTML = html; box.__h = html;  $("#addSite").onclick = addSiteModal;
   $("#scFolder").onclick = () => post("/api/open_folder", {path: (ROOT_PATH || "") + "\\data\\sites"});
   box.onchange = async e => {
+    if(e.target.matches("[data-addq]")){  // «＋ Добавить очередь…» в карточке сайта
+      const s = siteById(e.target.closest("[data-site]").dataset.site), q = qById(e.target.value); if(!q) return;
+      if(await act(() => post(`/api/queue/${q.id}/edit`, {sites: [...q.sites, s.id]}), `${s.name}: добавлена очередь «${q.name}»`)){ refresh(); if(!s.scenarios[q.id] && !s.scenarios.default) recordModal(s, q.id); }
+      else e.target.value = "";
+      return; }
     const tr = e.target.closest("[data-site]"), f = e.target.dataset.f; if(!tr || !f) return;
     let v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
     if(e.target.type === "number") v = Number(String(v).replace(",", "."));
@@ -51,6 +69,9 @@ function drawSitesPage(soft){
   };
   box.onclick = async e => {
     const g = e.target.closest("[data-goq]"); if(g) return go("q:" + g.dataset.goq);
+    const rb = e.target.closest("[data-rec]");  // кнопка в подсказке «Нет записи…»
+    if(rb){ const [sid, qid] = rb.dataset.rec.split("|"); return recordModal(siteById(sid), qid); }
+    if(e.target.closest("select, input, label.sw")) return;
     const tr = e.target.closest("[data-site]"); if(!tr) return;
     const s = siteById(tr.dataset.site);
     if(e.target.closest("[data-brand]")){ if(await act(() => post(`/api/site/${s.id}`, {title_brand: !s.title_brand}), !s.title_brand ? `${s.name}: бренд пишется в название` : `${s.name}: без бренда`)) refresh(); return; }
@@ -68,7 +89,7 @@ function drawSitesPage(soft){
       return; }
     const b = e.target.closest("[data-sa]"); if(!b) return;
     const a = b.dataset.sa;
-    if(a === "open"){ SITE_OPEN = SITE_OPEN === s.id ? null : s.id; box.__h = ""; drawSitesPage(); if(SITE_OPEN) setTimeout(() => { const el = $("#page-sites > .card[data-site]"); if(el) el.scrollIntoView({behavior: "smooth"}); }, 50); return; }
+    if(a === "open"){ SITE_OPEN = SITE_OPEN === s.id ? null : s.id; box.__h = ""; drawSitesPage(); if(SITE_OPEN) setTimeout(() => { const el = $(`#page-sites .scard[data-site="${SITE_OPEN}"]`); if(el) el.scrollIntoView({behavior: "smooth", block: "start"}); }, 50); return; }
     if(a === "login"){ if(s.type === "scenario") return act(() => post(`/api/site/${s.id}/open`), "Окно браузера программы открыто — войдите в аккаунт");
       if(!Q.ext_online) return toast("Расширение не отвечает — сначала исправьте это (сообщение вверху)", true);
       await ext({type: "openTab", url: s.start_url}); return toast("Сайт открыт в браузере — войдите в аккаунт"); }
@@ -110,13 +131,28 @@ function siteDetail(s){
     <div class="row" style="margin-top:14px"><span class="spacer"></span><button class="danger" data-sa="del">Удалить сайт</button></div></div>`;
 }
 function recordModal(s, pre){
-  const opts = `<option value="default">общий — для всех очередей</option>` + boardQueues().map(q => `<option value="${q.id}" ${q.id === pre ? "selected" : ""}>только для «${esc(q.name)}»${s.scenarios[q.id] ? " (перезаписать)" : ""}</option>`).join("");
+  // список очередей — прокручиваемый, с поиском: сверху очереди этого сайта, потом остальные
+  const qs = boardQueues().slice().sort((a, b) => (!a.sites.includes(s.id) - !b.sites.includes(s.id)) || a.name.localeCompare(b.name));
+  const row = (id, name, note, cls) => `<button type="button" class="rcq ${cls || ""} ${id === (pre || "default") ? "on" : ""}" data-line="${esc(id)}" data-name="${esc(name.toLowerCase())}"><b>${esc(name)}</b><small>${note}</small></button>`;
+  const list = row("default", "Общий — для всех очередей", s.scenarios.default ? `есть запись (${s.scenarios.default} шагов) — перезаписать` : "одна запись на все очереди без своей", "gen")
+    + qs.map(q => row(q.id, q.name, s.scenarios[q.id] ? `своя запись (${s.scenarios[q.id]} шагов) — перезаписать`
+        : q.sites.includes(s.id) ? (s.scenarios.default ? "работает общая запись" : "⚠ записи нет — товары не пойдут") : "сайт для этой очереди не выбран",
+        s.scenarios[q.id] ? "has" : q.sites.includes(s.id) && !s.scenarios.default ? "need" : "")).join("");
   const ov = modal(`<div class="mh"><h3>● Записать сценарий — ${esc(s.name)}</h3>${closeX}</div>
-    <label class="field">Для какой очереди<select id="rcLine">${opts}</select></label>
+    <div class="field">Для какой очереди<input id="rcFind" placeholder="🔎 Найти очередь (например «руч»)"><div class="rclist" id="rcList">${list}</div></div>
+    <input type="hidden" id="rcLine" value="${esc(pre || "default")}">
     <ol class="steps small"><li>Откроется сайт с тёмной панелью Donini.</li><li>Выставляйте объявление как обычно: категория, галочки, город — кликами.</li>
       <li>Название / описание / цену / размер / код — кликните в поле сайта, потом на панели кнопку «Название» (и т.д.).</li><li>Фото — просто кнопка загрузки фото на сайте.</li>
       <li>Перед публикацией на панели «Следующий клик = Опубликовать», потом кнопка сайта — она запомнится, но не нажмётся. Затем «Готово».</li></ol>
     <div class="row"><button class="primary" id="rcGo">● Начать запись</button><button data-x>Отмена</button></div>`);
+  const lst = $("#rcList", ov);
+  lst.onclick = e => { const b = e.target.closest(".rcq"); if(!b) return;
+    lst.querySelectorAll(".rcq.on").forEach(x => x.classList.remove("on")); b.classList.add("on");
+    $("#rcLine", ov).value = b.dataset.line; $("#rcGo", ov).textContent = `● Начать запись — «${b.querySelector("b").textContent}»`; };
+  lst.ondblclick = e => { if(e.target.closest(".rcq")) $("#rcGo", ov).click(); };
+  $("#rcFind", ov).oninput = e => { const f = e.target.value.trim().toLowerCase();
+    lst.querySelectorAll(".rcq").forEach(b => { b.style.display = !f || b.dataset.name.includes(f) ? "" : "none"; }); };
+  const cur = lst.querySelector(".rcq.on"); if(cur){ $("#rcGo", ov).textContent = `● Начать запись — «${cur.querySelector("b").textContent}»`; setTimeout(() => cur.scrollIntoView({block: "nearest"}), 0); }
   $("#rcGo", ov).onclick = () => { ov.remove(); startRecord(s, $("#rcLine", ov).value); };
 }
 async function startRecord(s, line){
