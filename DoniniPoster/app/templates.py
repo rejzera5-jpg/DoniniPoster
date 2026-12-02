@@ -348,7 +348,8 @@ SUIT_TEXT = {  # (название, подпись размера, осталь�
     "NL": ("Trainingspak: vest en broek", "Maat", "Materiaal: hoogwaardige stof\nIn de set: bovenstuk en broek\nLevertijd: ongeveer 14 dagen.\nUitstekende kwaliteit.\nFoto's van het echte product!\n\nBetaling onder rembours of via bankoverschrijving.\nIdeaal als cadeau!"),
     "PT": ("Conjunto casaco e calças", "Tamanho", "Material: tecido de alta qualidade\nInclui: parte de cima e calças\nPrazo de entrega: aproximadamente 14 dias.\nQualidade excelente.\nFotos do produto real!\nPagamento à cobrança ou por transferência bancária.\nIdeal para oferecer como presente!"),
     "RO": ("Trening: bluză și pantaloni", "Mărime", "Material: țesătură de calitate superioară\nSetul include: bluză și pantaloni\nTermen de livrare: aprox. 14 zile.\nCalitate excelentă.\nFotografii reale ale produsului!\n\nPlata ramburs sau prin transfer bancar.\nIdeal ca cadou!"),
-    "HR": ("Trenirka komplet: gornji dio i hlače", "Veličina", "Materijal: kvalitetna tkanina\nU kompletu: gornji dio i hlače\nRok isporuke: oko 14 dana.\nOdlična kvaliteta.\nStvarne fotografije proizvoda!\n\nPlaćanje pouzećem ili bankovnim transferom.\nIdealno za poklon!"),
+    # HR — перевод польского текста из Donini Manager; размеры уже в тексте, своя строка размера не добавляется
+    "HR": ("Sportski komplet, muška i ženska trenirka", "", "Veličine: M, L, XL, 2XL, 3XL\nSastav: 100% pamuk\nDostava oko 14 dana\nKvaliteta je izvrsna\nPozivamo vas u našu internetsku trgovinu na Instagramu doninisklep\nPlaćanje pouzećem ili na bankovni račun"),
     "CZ": ("Tepláková souprava: mikina a kalhoty", "Velikost", "Materiál: kvalitní látka\nV sadě: vršek a kalhoty\nDoba dodání: cca 14 dní.\nVynikající kvalita.\nSkutečné fotografie produktu!\n\nPlatba na dobírku nebo bankovním převodem.\nIdeální jako dárek!"),
     "GR": ("Σετ φόρμας: ζακέτα και παντελόνι", "Μέγεθος", "Υλικό: ύφασμα υψηλής ποιότητας\nΣτο σετ: πάνω μέρος και παντελόνι\nΧρόνος παράδοσης: περίπου 14 ημέρες.\nΕξαιρετική ποιότητα.\nΠραγματικές φωτογραφίες του προϊόντος!\n\nΠληρωμή με αντικαταβολή ή με τραπεζική μεταφορά.\nΙδανικό για δώρο!"),
 }
@@ -358,7 +359,7 @@ def _suit(lang):
     noun, size_label, rest = SUIT_TEXT[lang]
     # бренд — в начале названия, как у ручек: «Dior Komplet dresowy: bluza i spodnie»
     return {"title": lambda b, n=noun: f"{b} {n}" if b else n,
-            "body": lambda s, sl=size_label, r=rest: (f"{sl}: {s}\n" if s else "") + r}
+            "body": lambda s, sl=size_label, r=rest: (f"{sl}: {s}\n" if s and sl else "") + r}
 
 
 BUILT_IN["suits"] = {lang: _suit(lang) for lang in SUIT_TEXT}
