@@ -1368,9 +1368,15 @@
           let k = i - 1;
           while (k > 0 && steps[k].action === "wait") k--;
           if (steps[k].action === "click" && steps[k].pick === "last") {
-            for (let a = 0; a < 2 && !el && !unloading; a++) {
+            // фото грузятся долго — кнопка неактивна: ждём, пока сайт её включит (до 60 сек), и только тогда жмём
+            for (let a = 0; a < 3 && !el && !unloading; a++) {
               const again = await locate(steps[k], 20000);
               if (!again) break;
+              const t = Date.now() + 60000;
+              while ((again.disabled || again.getAttribute("aria-disabled") === "true") && Date.now() < t && !unloading) {
+                status(`Шаг ${i + 1}: жду, пока догрузятся фото и включится «${steps[k].label || ""}»…`);
+                await sleep(700);
+              }
               status(`Шаг ${i + 1}: раздел не открылся — ещё раз жму «${steps[k].label || ""}»…`);
               clickEl(again); await sleep(2500);
               el = await locate(st, 8000);
@@ -1486,6 +1492,14 @@
           const href = link ? link.getAttribute("href") || "" : "";
           const leaves = link && !/^(#|javascript:)/i.test(href) && link.target !== "_blank" &&
             (() => { try { const u = new URL(link.href, location.href); return u.origin === location.origin ? u.pathname + u.search !== location.pathname + location.search : true; } catch (e) { return false; } })();
+          // кнопка ещё неактивна (Wallapop «Continuar», пока догружаются фото) — нажатие ничего не даст: ждём, пока сайт её включит
+          if (el.tagName === "BUTTON" && (el.disabled || el.getAttribute("aria-disabled") === "true")) {
+            const t = Date.now() + 45000;
+            while ((el.disabled || el.getAttribute("aria-disabled") === "true") && el.isConnected && Date.now() < t && !unloading) {
+              status(`Шаг ${i + 1}: жду, пока включится «${st.label || ""}» (сайт ещё догружает)…`);
+              await sleep(600);
+            }
+          }
           clickEl(el);
           lastCheck = { input: ci, idx: i };
           if (tg) {
