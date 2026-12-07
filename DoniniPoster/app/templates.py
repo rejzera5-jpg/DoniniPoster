@@ -367,6 +367,32 @@ BUILT_IN["suits"]["AT"] = BUILT_IN["suits"]["DE"]
 BUILT_IN["suits"]["BE"] = BUILT_IN["suits"]["NL"]
 TYPE_LABELS["suits"] = "Костюмы"
 
+# ---- Футболки (из WeChat, напр. «休闲服饰»: 270 г, 100% хлопок, S–2XL). Как костюмы: бренд в начале, размер буквенный ----
+TSHIRT_TEXT = {  # (название, подпись размера, остальной текст)
+    "PL": ("T-shirt koszulka męska damska", "Rozmiar", "Materiał: 100% bawełna, gruba (270 g)\nDostawa około 14 dni\n\nJakość jest doskonała\nZdjęcia rzeczywistego produktu!\nZapraszamy do naszego sklepu internetowego w Instagram doninisklep\nPłatność za pobraniem lub na konto bankowe\nIdealny na prezent !!!"),
+    "HU": ("Póló férfi női", "Méret", "Anyag: 100% pamut, vastag (270 g)\n\nA fotók valódiak!\n\nA minőség kiváló!\n\nAjándéknak is tökéletes!!!\n\nSzállítás 2–4 héten belül"),
+    "DE": ("T-Shirt Herren Damen", "Größe", "Material: 100% Baumwolle, schwer (270 g)\nLieferzeit: ca. 14 Tage.\nHervorragende Qualität.\nFotos vom tatsächlichen Produkt!\n\nZahlung per Nachnahme oder per Banküberweisung.\nIdeal als Geschenk!"),
+    "ES": ("Camiseta hombre mujer", "Talla", "Material: 100% algodón, gramaje alto (270 g)\nEntrega: Aprox. 4-5 días\nExcelente calidad\n¡Foto real!\n\nEnvío a cualquier país."),
+    "NL": ("T-shirt heren dames", "Maat", "Materiaal: 100% katoen, zwaar (270 g)\nLevertijd: ongeveer 14 dagen.\nUitstekende kwaliteit.\nFoto's van het echte product!\n\nBetaling onder rembours of via bankoverschrijving.\nIdeaal als cadeau!"),
+    "PT": ("T-shirt homem mulher", "Tamanho", "Material: 100% algodão, grosso (270 g)\nPrazo de entrega: aproximadamente 14 dias.\nQualidade excelente.\nFotos do produto real!\nPagamento à cobrança ou por transferência bancária.\nIdeal para oferecer como presente!"),
+    "RO": ("Tricou bărbați femei", "Mărime", "Material: 100% bumbac, gros (270 g)\nTermen de livrare: aprox. 14 zile.\nCalitate excelentă.\nFotografii reale ale produsului!\n\nPlata ramburs sau prin transfer bancar.\nIdeal ca cadou!"),
+    "HR": ("Majica kratkih rukava, muška i ženska", "Veličina", "Sastav: 100% pamuk, deblja (270 g)\nDostava oko 14 dana\nKvaliteta je izvrsna\nPozivamo vas u našu internetsku trgovinu na Instagramu doninisklep\nPlaćanje pouzećem ili na bankovni račun"),
+    "CZ": ("Tričko pánské dámské", "Velikost", "Materiál: 100% bavlna, silnější (270 g)\nDoba dodání: cca 14 dní.\nVynikající kvalita.\nSkutečné fotografie produktu!\n\nPlatba na dobírku nebo bankovním převodem.\nIdeální jako dárek!"),
+    "GR": ("T-shirt ανδρικό γυναικείο", "Μέγεθος", "Υλικό: 100% βαμβάκι, χοντρό (270 g)\nΧρόνος παράδοσης: περίπου 14 ημέρες.\nΕξαιρετική ποιότητα.\nΠραγματικές φωτογραφίες του προϊόντος!\n\nΠληρωμή με αντικαταβολή ή με τραπεζική μεταφορά.\nΙδανικό για δώρο!"),
+}
+
+
+def _tshirt(lang):
+    noun, size_label, rest = TSHIRT_TEXT[lang]
+    return {"title": lambda b, n=noun: f"{b} {n}" if b else n,
+            "body": lambda s, sl=size_label, r=rest: (f"{sl}: {s}\n" if s and sl else "") + r}
+
+
+BUILT_IN["tshirts"] = {lang: _tshirt(lang) for lang in TSHIRT_TEXT}
+BUILT_IN["tshirts"]["AT"] = BUILT_IN["tshirts"]["DE"]
+BUILT_IN["tshirts"]["BE"] = BUILT_IN["tshirts"]["NL"]
+TYPE_LABELS["tshirts"] = "Футболки"
+
 # ---- Валюты (снимок курсов как в Donini, можно поменять в настройках) ----
 DEFAULT_RATES = {"EUR": 0.228504, "HUF": 84.103327, "RON": 1.210063, "CZK": 5.589892}
 LANG_CURRENCY = {"HU": "HUF", "DE": "EUR", "PT": "EUR", "ES": "EUR", "NL": "EUR", "PL": "PLN", "RO": "RON", "HR": "EUR", "CZ": "CZK",

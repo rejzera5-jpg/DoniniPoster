@@ -325,6 +325,7 @@ def pen_kind(cfg, text):
 # ---------- костюмы (комплект: верх + брюки) ----------
 SUIT_RX = r"套装|套裝|两件套|二件套|三件套|tracksuit"
 # летние комплекты (футболка/рубашка + шорты) — не костюмы
+TSHIRT_RX = r"T恤|t恤|短袖|半袖|(?<![a-z])tee(?![a-z])|t-shirt"  # очередь «Футболки» (шаблон tshirts)
 SUMMER_RX = r"短袖|短裤|短褲|T恤|t恤|(?<![a-z])tee(?![a-z])|polo|中裤|五分|七分|沙滩|夏季|夏款|夏套|夏日|马甲|背心|半袖"
 SKIP_FILE = C.DATA / "szwego_skip.json"  # {"ids": [...]} — посты, которые не качать (проверено по фото)
 
@@ -447,6 +448,15 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
             return {"ok": True, "skipped": True, "reason": "не костюм (летний комплект)"}
         suit_size = cloth_size(text)
         jw = ("suits", "Костюм", None)
+        is_jw = True
+    if str(line.get("template") or "") == "tshirts":  # футболки: в альбоме вперемешку свитера, куртки — берём только футболки
+        import unicodedata
+        text = unicodedata.normalize("NFKC", text)
+        if not re.search(TSHIRT_RX, text, re.I) or gid in skip_ids():
+            return {"ok": True, "skipped": True, "reason": "не футболка"}
+        is_suit = True  # дальше как костюмы: буквенный размер, название папки без «ss»/«S-2XL»
+        suit_size = cloth_size(text)
+        jw = ("tshirts", "Футболка", None)
         is_jw = True
     bad = None if is_case else skip_brand(cfg, text)
     if bad:
@@ -574,7 +584,7 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
             _save_seen(seen)
         log(f"🔁 WeChat: повтор «{same}» — не качаю второй раз")
         return {"ok": True, "skipped": True, "reason": "повтор", "same": same}
-    if is_suit:  # костюмы: таблица размеров на английском — последним фото в каждом объявлении
+    if is_suit and jw[0] == "suits":  # костюмы: таблица размеров на английском — последним фото в каждом объявлении
         chart = C.ROOT / "assets" / "size_chart_suits_en.jpg"
         if chart.exists():
             shutil.copyfile(chart, tmp / "zz_size_chart.jpg")

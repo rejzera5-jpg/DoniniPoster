@@ -2054,8 +2054,9 @@
     const isPenLine = (id) => String(lineTpl[id] || "").startsWith("pens");
     // костюмы: каждый пост — отдельный товар (короткие «🆕D&G 新款连帽套装M-XXXL» не клеим к соседям),
     // а в программу отправляем только посты со словом «套装» (в альбоме вперемешку футболки, шорты, пуховики)
-    const isSuitLine = (id) => String(lineTpl[id] || "") === "suits";
-    const SUIT_WORDS = ["套装", "套裝", "两件套", "二件套", "三件套", "tracksuit"];
+    // футболки («tshirts») — так же: пост = товар, в программу только посты со словами футболки
+    const isSuitLine = (id) => ["suits", "tshirts"].includes(String(lineTpl[id] || ""));
+    const SUIT_WORDS_BY = { suits: ["套装", "套裝", "两件套", "二件套", "三件套", "tracksuit"], tshirts: ["t恤", "短袖", "半袖", "t-shirt"] };
     const SUIT_FROM = Date.parse("2025-01-01T00:00:00Z");  // костюмы: посты 2024 года и старше не нужны
     const postRec = (it) => {
       if (Number(it.time_stamp || 0) && Number(it.time_stamp) < SUIT_FROM) return null;
@@ -2224,7 +2225,7 @@
       say(`Скачиваю «${tagName}»… (можно остановить кнопкой «Стоп»)`);
       const suit = isSuitLine(line);
       let words = String(opt.words != null ? opt.words : $("words").value || "").split(/[,，;]+/).map((w) => w.trim().toLowerCase()).filter(Boolean);
-      if (suit && !words.length) words = SUIT_WORDS.slice();  // очередь «Костюмы» — сразу только костюмы
+      if (suit && !words.length) words = SUIT_WORDS_BY[lineTpl[line]].slice();  // «Костюмы» / «Футболки» — сразу только они
       const merge = makeMerger();
       let filtered = 0;
       try {
