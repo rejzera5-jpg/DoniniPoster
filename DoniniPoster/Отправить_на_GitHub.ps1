@@ -115,4 +115,4 @@ if (-not $Message) { $Message = 'Обновление' }
 $commit = Invoke-Gh POST "$api/git/commits" @{ message = "$Message (программа $ver$phone)"; tree = $newTree.sha; parents = @($ref.object.sha) }
 Invoke-Gh PATCH "$api/git/refs/heads/$branch" @{ sha = $commit.sha } | Out-Null
 Write-Output "Готово: отправлено на GitHub — программа $ver$phone."
-Write-Output 'Другие ПК увидят обновление в программе, телефоны — в течение ~3 часов (или сразу: ⋮ → «Проверить обновления»).'
+Write-Output 'Другие ПК увидят обновление в программе, телефоны — уведомлением в течение ~15 минут (или сразу: ⋮ → «Проверить обновления»).'
