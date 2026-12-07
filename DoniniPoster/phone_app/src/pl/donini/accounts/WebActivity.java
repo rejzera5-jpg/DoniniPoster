@@ -151,6 +151,7 @@ public class WebActivity extends Activity {
             public void onPageFinished(WebView v, String u) {
                 bar.setVisibility(View.INVISIBLE);
                 CookieManager.getInstance().flush();
+                v.evaluateJavascript(Files.HOOK, null);
                 autofill();
             }
         });

@@ -57,16 +57,26 @@ public class Files {
                 byte[] b = MainActivity.readAll(c.getInputStream());
                 done(b, URLUtil.guessFileName(url, disp != null ? disp : cd, m), m);
             } catch (Exception e) {
-                toast("Не скачалось: " + e.getMessage());
+                // напрямую не пустило (сайту нужны свои заголовки) — пробуем изнутри страницы, как сам сайт
+                fromPage(url, URLUtil.guessFileName(url, cd, mime), mime);
             }
         }).start();
     }
 
+    /** Сайты (Vinted) создают файл-blob, жмут «скачать» и сразу его удаляют — к нашему чтению его уже нет.
+     *  Поэтому на каждой странице запоминаем созданные blob'ы и откладываем их удаление на минуту. */
+    static final String HOOK = "(function(){if(window.__dnHook)return;window.__dnHook=1;window.__dnBlobs={};"
+            + "var c=URL.createObjectURL.bind(URL),r=URL.revokeObjectURL.bind(URL);"
+            + "URL.createObjectURL=function(b){var u=c(b);try{if(b instanceof Blob)window.__dnBlobs[u]=b}catch(e){}return u};"
+            + "URL.revokeObjectURL=function(u){setTimeout(function(){r(u);delete window.__dnBlobs[u]},60000)};})()";
+
     /** blob:/data: ссылки живут только внутри страницы — читаем их скриптом страницы и передаём сюда. */
     void fromPage(String url, String name, String mime) {
-        String js = "(function(u,n){var x=new XMLHttpRequest();x.open('GET',u);x.responseType='blob';"
-                + "x.onload=function(){var r=new FileReader();r.onloadend=function(){DNF.file(r.result,n,x.response.type||'')};r.readAsDataURL(x.response)};"
-                + "x.onerror=function(){DNF.fail('blob')};x.send();})(" + JSONObject.quote(url) + "," + JSONObject.quote(name) + ")";
+        String js = "(function(u,n){function send(b){var r=new FileReader();r.onloadend=function(){DNF.file(r.result,n,b.type||'')};r.readAsDataURL(b)}"
+                + "var k=window.__dnBlobs&&window.__dnBlobs[u];if(k){send(k);return}"
+                + "var x=new XMLHttpRequest();x.open('GET',u);x.responseType='blob';"
+                + "x.withCredentials=true;x.onload=function(){if(x.status>=400){DNF.fail('сайт ответил '+x.status);return}send(x.response)};"
+                + "x.onerror=function(){DNF.fail('файл уже удалён страницей — нажмите кнопку ещё раз')};x.send();})(" + JSONObject.quote(url) + "," + JSONObject.quote(name) + ")";
         a.runOnUiThread(() -> web.evaluateJavascript(js, null));
     }
 
