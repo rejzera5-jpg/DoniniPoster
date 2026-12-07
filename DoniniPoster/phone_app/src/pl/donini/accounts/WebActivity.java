@@ -29,6 +29,7 @@ public class WebActivity extends Activity {
     WebView web;
     ProgressBar bar;
     ValueCallback<Uri[]> fileCb;
+    Files files;
     String login, pass, home, url;
     int autoLeft = 3; // сколько раз подряд подставлять пароль (чтобы не зациклиться при неверном пароле)
     // вход через почту: сайт присылает код/ссылку в письме, приложение само его находит
@@ -130,6 +131,7 @@ public class WebActivity extends Activity {
                 Uri u = r.getUrl();
                 String sc = u.getScheme() == null ? "" : u.getScheme();
                 if (sc.equals("http") || sc.equals("https")) return false;
+                if (sc.equals("blob") || sc.equals("data")) { files.fromPage(u.toString(), "", ""); return true; }
                 try {
                     Intent x = sc.equals("intent") ? Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) : new Intent(Intent.ACTION_VIEW, u);
                     x.addCategory(Intent.CATEGORY_BROWSABLE);
@@ -171,6 +173,11 @@ public class WebActivity extends Activity {
                 return true;
             }
         });
+
+        // скачивание файлов (этикетка посылки и т.п.): без этого кнопка «Pobierz etykietę» ничего не делает
+        files = new Files(this, web);
+        web.addJavascriptInterface(files, "DNF");
+        web.setDownloadListener((dUrl, ua, cd, mime, len) -> files.fromUrl(dUrl, ua, cd, mime));
 
         if (mailLogin) {
             web.addJavascriptInterface(new Object() {
