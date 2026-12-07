@@ -1,6 +1,9 @@
 package pl.donini.accounts;
 
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -73,6 +76,27 @@ public class Updater {
         }
         ctx.getSharedPreferences("upd", Context.MODE_PRIVATE).edit().putLong("checked", System.currentTimeMillis()).apply();
         return best != null && best.optLong("versionCode") > current(ctx) ? best : null;
+    }
+
+    /** Из фона: есть новая версия — уведомление (один раз на версию); нажатие открывает окно «Обновить». */
+    static void notifyIfNew(Context c) {
+        JSONObject u = check(c);
+        if (u == null) return;
+        SharedPreferences sp = c.getSharedPreferences("upd", Context.MODE_PRIVATE);
+        long v = u.optLong("versionCode");
+        if (sp.getLong("notified", 0) >= v) return;
+        sp.edit().putLong("notified", v).apply();
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm.getNotificationChannel("upd") == null)
+            nm.createNotificationChannel(new NotificationChannel("upd", "Обновления приложения", NotificationManager.IMPORTANCE_DEFAULT));
+        Intent i = new Intent(c, MainActivity.class).setAction("pl.donini.accounts.UPDATE").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        nm.notify(777, new Notification.Builder(c, "upd")
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Новая версия " + u.optString("versionName"))
+                .setContentText("Нажмите, чтобы обновить")
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(c, 777, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+                .build());
     }
 
     /** Скачать и поставить. Возвращает текст ошибки или null. */

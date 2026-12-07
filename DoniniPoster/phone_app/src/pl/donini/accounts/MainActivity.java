@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
             JSONObject u = waitingUpdate;
             waitingUpdate = null;
             doInstall(u);
-        } else if (System.currentTimeMillis() - getSharedPreferences("upd", MODE_PRIVATE).getLong("checked", 0) > 15 * 60_000L) {
+        } else if (System.currentTimeMillis() - getSharedPreferences("upd", MODE_PRIVATE).getLong("checked", 0) > 60_000L) {
             checkUpdate(false);
         }
     }
@@ -910,6 +910,11 @@ public class MainActivity extends Activity {
             i.setAction(null);
             if (acct != null && !acct.isEmpty() && store.account(acct) != null) open(acct);
             else { inbox = true; render(); }
+            return;
+        }
+        if (i != null && "pl.donini.accounts.UPDATE".equals(i.getAction())) {  // нажали на уведомление «Новая версия»
+            i.setAction(null);
+            checkUpdate(true);
             return;
         }
         if (i != null && Updater.ACTION.equals(i.getAction())) {
