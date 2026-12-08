@@ -593,7 +593,11 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
     if not detect_brand(text):
         # поставщик бренд не написал — смотрит ИИ по фото (без ключа — бесплатно по надписям на фото)
         from .ai_brand import brand_from_photos
-        ai = brand_from_photos(cfg, sorted(tmp.glob("*.jpg")), log)
+        from .cn_text import seen_text
+        # надписи уже прочитаны при проверке иероглифов — бренд ищем в них (быстро); не нашли — как раньше
+        ocr = " ".join(v for k, v in list(seen_text.items()) if k.startswith(str(tmp) + os.sep))
+        ai = detect_brand(ocr) if (ocr and not cfg.get("ai_key")) else ""
+        ai = ai or ("" if (ocr and not cfg.get("ai_key")) else brand_from_photos(cfg, sorted(tmp.glob("*.jpg")), log))
         if ai and skip_brand(cfg, ai):
             shutil.rmtree(tmp, ignore_errors=True)
             log(f"🚫 WeChat: бренд по фото {ai} — не нужен, пропускаю")

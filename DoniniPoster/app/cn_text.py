@@ -19,6 +19,8 @@ MAX_SIDE = 1280
 _lock = threading.Lock()
 _run = threading.Semaphore(2)  # 2 фото проверяются одновременно: вдвое быстрее, больше — почти без выигрыша (замер 2026-12-02)
 _engine = None
+# все надписи с последних проверенных фото (путь → текст): по ним же ищем бренд, второй раз фото не распознаём
+seen_text = {}
 _failed = False
 
 
@@ -89,6 +91,9 @@ def chinese_text(path, log=print):
     with _run:
         res, _ = eng(arr)
     found = []
+    if len(seen_text) > 500:
+        seen_text.clear()
+    seen_text[str(path)] = " ".join(str(t) for _, t, _ in res or [])
     for box, text, score in res or []:
         try:
             if float(score) < MIN_SCORE:
