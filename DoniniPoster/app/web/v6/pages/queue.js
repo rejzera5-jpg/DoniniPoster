@@ -36,7 +36,7 @@ function drawHead(){
   const h = `<div class="qh"><h1>${esc(q.name)}</h1><span class="state"><i class="dot ${q.run}"></i>${waitBr ? "запущена, ждёт браузер" : RUNL[q.run]}</span>
       ${runBtns(q).replaceAll("btn sm", "btn")}
       <button class="btn ghost" data-q="folder">${ic("folder")}Папка</button>
-      <div class="counts">${cnt("wait", q.waiting, "ждут")}${cnt("err", q.errors, "ошибки", q.errors ? "e" : "")}${cnt("done", q.done_today, "сегодня выставлено")}</div></div>
+      <div class="counts">${cnt("wait", q.waiting, "ждут")}${cnt("err", q.errors, "ошибки", q.errors ? "e" : "")}${cnt("done", q.done_today, "сегодня выставлено")}${cnt("done", q.all, "всего в очереди")}</div></div>
     <div class="small muted qhint">${esc(status ? status + ". " : "")}${esc(hint)}</div>
     ${isSiteQ() ? "" : sitesRow(q)}
     ${B ? `<div class="banner"><b>Пачка: ${esc(B.lineName)} → ${esc(B.siteName)}</b><span>выставлено ${B.done || 0} из ${B.target}${B.skipped ? `, пропущено ${B.skipped}` : ""}, следующий товар откроется сам</span><span class="spacer"></span><button class="btn sm danger" data-q="batchStop">Остановить пачку</button></div>` : ""}`;

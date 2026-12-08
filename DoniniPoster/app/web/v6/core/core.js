@@ -151,7 +151,7 @@ function renderNav(){
   const item = (p) => { const b = p.badge ? p.badge(Q) : null;
     return `<button class="nav ${App.cur.id === p.id ? "on" : ""}" data-go="${p.id}">${ic(p.icon)}${esc(p.title)}${b && b.n ? `<span class="n ${b.err ? "err" : ""}">${b.n}</span>` : ""}</button>`; };
   const qs = Q.queues.filter(q => q.group !== "insta");
-  const qItem = (q) => `<button class="nav ${App.cur.id === "queue" && App.cur.param === q.id ? "on" : ""}" data-go="queue" data-p="${q.id}" title="${RUNL[q.run]} · ждут ${q.waiting}${q.errors ? ` · ошибок ${q.errors}` : ""}"><i class="dot ${q.run}"></i>${esc(q.name)}<span class="n">${q.errors ? `<i class="edot" title="ошибок: ${q.errors}"></i>` : ""}${q.waiting}</span></button>`;
+  const qItem = (q) => `<button class="nav ${App.cur.id === "queue" && App.cur.param === q.id ? "on" : ""}" data-go="queue" data-p="${q.id}" title="${RUNL[q.run]} · ждут ${q.waiting} · всего ${q.all}${q.errors ? ` · ошибок ${q.errors}` : ""}"><i class="dot ${q.run}"></i>${esc(q.name)}<span class="n">${q.errors ? `<i class="edot" title="ошибок: ${q.errors}"></i>` : ""}${q.waiting}${q.all > q.waiting ? `<small style="opacity:.55"> / ${q.all}</small>` : ""}</span></button>`;
   const main = pages.filter(p => p.group !== "bottom"), bottom = pages.filter(p => p.group === "bottom");
   // в меню — только то, что сейчас важно: работают, на паузе с товарами, с ошибками, открытая сейчас (не больше 6);
   // все очереди — в окошке с поиском по кнопке «Все очереди»

@@ -685,7 +685,9 @@ def create_app(engine):
             sts = lambda p: [st for sid, st in p["sites"].items() if sid == "doninisklep"]
         else:
             prods = [p for p in engine.state["products"].values() if p.get("line") == l["id"]]
-            sts = lambda p: [st for sid, st in p["sites"].items() if sid != "doninisklep"]
+            # очередь только для своего сайта (например «Футболки») — считаем по нему, иначе всегда 0
+            own = l.get("sites", []) == ["doninisklep"]
+            sts = lambda p: [st for sid, st in p["sites"].items() if (sid == "doninisklep") == own]
         active = [p for p in prods if p["status"] != "archived"]
         today = str(__import__("datetime").date.today())
         waiting = sum(1 for p in active if not p["sites"] or any(st.get("status") in ("pending", "running") for st in sts(p)))
@@ -704,7 +706,7 @@ def create_app(engine):
             status = ""
         return {"id": l["id"], "name": l["name"], "group": l.get("group") or ("main" if l["name"] in C.MAIN_QUEUES else "more"), "no_price": bool(l.get("no_price")),
                 "run": run, "working": working, "status": status, "waiting": waiting, "errors": errors, "noprice": noprice,
-                "done_today": done_today, "total": len(active), "sites": l.get("sites", []), "folder": l.get("folder", ""),
+                "done_today": done_today, "total": len(active), "all": len(prods), "sites": l.get("sites", []), "folder": l.get("folder", ""),
                 "template": l.get("template", ""), "default_price": l.get("default_price", 0),
                 "default_size": l.get("default_size", ""), "woo_template": l.get("woo_template", ""),
                 "woo_price_tpl": bool(l.get("woo_price_tpl")),
