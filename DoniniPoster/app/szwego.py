@@ -5,6 +5,7 @@
 и пишется в название папки и в info.txt — программа сама подставит его в объявление.
 """
 import json
+import os
 import re
 import shutil
 import threading
