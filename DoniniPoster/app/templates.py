@@ -369,7 +369,7 @@ TYPE_LABELS["suits"] = "Костюмы"
 
 # ---- Футболки (из WeChat, напр. «休闲服饰»: 270 г, 100% хлопок, S–2XL). Как костюмы: бренд в начале, размер буквенный ----
 TSHIRT_TEXT = {  # (название, подпись размера, остальной текст)
-    "PL": ("T-shirt koszulka męska damska", "Rozmiar", "Materiał: 100% bawełna, gruba (270 g)\nDostawa około 14 dni\n\nJakość jest doskonała\nZdjęcia rzeczywistego produktu!\nZapraszamy do naszego sklepu internetowego w Instagram doninisklep\nPłatność za pobraniem lub na konto bankowe\nIdealny na prezent !!!"),
+    "PL": ("T-shirt koszulka męska", "Rozmiar", "Materiał: 100% bawełna\nDostawa około 14 dni\n\nJakość jest doskonała\nZdjęcia rzeczywistego produktu!\nZapraszamy do naszego sklepu internetowego w Instagram doninisklep\nPłatność za pobraniem lub na konto bankowe\nIdealny na prezent !!!"),
     "HU": ("Póló férfi női", "Méret", "Anyag: 100% pamut, vastag (270 g)\n\nA fotók valódiak!\n\nA minőség kiváló!\n\nAjándéknak is tökéletes!!!\n\nSzállítás 2–4 héten belül"),
     "DE": ("T-Shirt Herren Damen", "Größe", "Material: 100% Baumwolle, schwer (270 g)\nLieferzeit: ca. 14 Tage.\nHervorragende Qualität.\nFotos vom tatsächlichen Produkt!\n\nZahlung per Nachnahme oder per Banküberweisung.\nIdeal als Geschenk!"),
     "ES": ("Camiseta hombre mujer", "Talla", "Material: 100% algodón, gramaje alto (270 g)\nEntrega: Aprox. 4-5 días\nExcelente calidad\n¡Foto real!\n\nEnvío a cualquier país."),
