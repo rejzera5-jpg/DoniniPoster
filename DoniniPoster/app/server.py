@@ -3001,9 +3001,7 @@ def create_app(engine):
         """Бренд по фото (ИИ) для выбранных товаров — пишется в поле «Бренд» карточки."""
         from .ai_brand import brand_from_photos
         d = await req.json()
-        if not engine.cfg.get("ai_key"):
-            return {"ok": False, "error": "Впишите ключ Claude API в «Настройки» → «Бренд по фото»"}
-        found = miss = 0
+        found = miss = 0  # без ключа Claude — бесплатно по надписям на фото
         for pid in d.get("ids") or []:
             p = engine.state["products"].get(pid)
             if not p:

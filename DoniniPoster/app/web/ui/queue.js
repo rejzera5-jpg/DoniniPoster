@@ -273,7 +273,7 @@ function drawBulk(){
     <select data-bs="template"><option value="">🧾 Шаблон…</option><option value="__line">как у очереди</option>${tplOpts("")}</select>
     ${lines.length ? `<select data-bs="line"><option value="">➡ В другую очередь…</option>${lines.map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join("")}</select>` : ""}
     <button class="sm" data-b="brand_on">🏷 С брендом</button><button class="sm" data-b="brand_off">Без бренда</button>
-    <button class="sm" data-b="ai_brand" title="ИИ посмотрит фото и поставит бренд (нужен ключ: Настройки → Бренд по фото)">🤖 Бренд по фото</button>
+    <button class="sm" data-b="ai_brand" title="Бренд по надписям на фото (бесплатно); с ключом Claude API — точнее">🤖 Бренд по фото</button>
     <button class="sm" data-b="blur" title="Размыть надписи с брендом на коробках, пакетах, бирках (раздел «Замыливание бренда»)">🫥 Замылить бренд</button>    <button class="sm" data-b="qc">🧹 Проверить фото</button><button class="sm" data-b="texts_reset">↺ Текст по шаблону</button>
     <select data-bs="recent"><option value="">☑ Добавить недавние…</option><option value="30">за 30 минут</option><option value="60">за 1 час</option><option value="180">за 3 часа</option><option value="1440">за сутки</option></select>
     <button class="sm danger" data-b="remove">🗑 Убрать</button><span class="spacer"></span><button class="sm ghost" data-b="clear">✕ Снять выбор</button></div>`;

@@ -27,11 +27,29 @@ def _jpeg(path, side=768):
     return base64.b64encode(buf.getvalue()).decode()
 
 
+def brand_from_ocr(paths, log=None):
+    """Бренд по надписям на первых 3 фото (бесплатно, без интернета) или ""."""
+    from .brand_blur import all_lines
+    from .brands import detect_brand
+    for p in list(paths)[:3]:
+        try:
+            b = detect_brand(" ".join(str(x[4]) for x in all_lines(p, log=lambda *a: None)))
+        except Exception as e:
+            if log:
+                log(f"🔎 Бренд по фото: не распознал надписи ({e})")
+            return ""
+        if b:
+            return b
+    return ""
+
+
 def brand_from_photos(cfg, paths, log=None):
     """Бренд по 1–3 фото товара или "" (не понял / нет ключа / нет связи)."""
     key = (cfg.get("ai_key") or "").strip()
-    if not key or not cfg.get("ai_brand", True):
+    if not cfg.get("ai_brand", True):
         return ""
+    if not key:  # без ключа — бесплатно: надписи на фото (тот же RapidOCR, что и для размытия логотипов)
+        return brand_from_ocr(paths, log)
     imgs = []
     for p in list(paths)[:3]:
         try:

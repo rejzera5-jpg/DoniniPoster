@@ -590,8 +590,8 @@ def download_item(cfg, line, dest, shop, item, only_new=True, need_size=True, lo
             shutil.copyfile(chart, tmp / "zz_size_chart.jpg")
     (tmp / "описание.txt").write_text(text, "utf-8")
     from .brands import detect_brand
-    if not detect_brand(text) and cfg.get("ai_key"):
-        # поставщик бренд не написал — смотрит ИИ по фото
+    if not detect_brand(text):
+        # поставщик бренд не написал — смотрит ИИ по фото (без ключа — бесплатно по надписям на фото)
         from .ai_brand import brand_from_photos
         ai = brand_from_photos(cfg, sorted(tmp.glob("*.jpg")), log)
         if ai and skip_brand(cfg, ai):
